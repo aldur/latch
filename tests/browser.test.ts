@@ -279,6 +279,25 @@ test("lock, denied notifications and restart clear only the cached PIN", async (
     await expectForgotten()
 })
 
+test("a PIN notification focuses the pending prompt", async () => {
+    const { state, ctx, client, agent, worker } = await launch()
+    const opened = ctx.waitForEvent("page")
+    const response = request(client, agent, state.packet)
+    const page = await opened
+    await page.locator("#pin").waitFor()
+    await client.bringToFront()
+    const ids = await worker.evaluate(async () => Object.keys(await chrome.notifications.getAll()))
+    assert.equal(ids.length, 1)
+    await worker.evaluate(id => {
+        const fixture = globalThis as typeof globalThis & { clickNotice: (id: string) => void }
+        fixture.clickNotice(id)
+    }, ids[0])
+    await page.waitForFunction(() => document.hasFocus())
+    await page.close()
+    assert.deepEqual(await response, [5])
+    assert.deepEqual(await worker.evaluate(() => chrome.notifications.getAll()), {})
+})
+
 test("clock rollback cannot extend approval or PIN reuse", async () => {
     const { card, state, ctx, client, agent, worker, enable, expectForgotten } = await launch()
     await enable()

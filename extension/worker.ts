@@ -1,4 +1,4 @@
-import { Agent, type Answer } from "../lib/agent.js"
+import { Agent, type Answer, type Label } from "../lib/agent.js"
 import type { Bytes } from "../lib/piv.js"
 import { withCard } from "./connector.js"
 
@@ -56,7 +56,13 @@ chrome.runtime.onConnect.addListener(port => {
 
 async function relay(packet: Bytes, sender: chrome.runtime.MessageSender, connection: AbortController) {
     const client = sender.id ? "Secure Shell" : "Terminal"
-    const ui: { view?: chrome.runtime.Port, url?: string, notifying?: boolean } = {}
+    function notify(id: string, label: Label, action: string) {
+        return chrome.notifications.create(id, {
+            type: "basic", title: client + " · " + action, iconUrl: "icon.png",
+            message: "PIV " + label.slot + " · " + label.fingerprint, requireInteraction: true,
+        })
+    }
+    const ui: { clearPrompt?: () => void, view?: chrome.runtime.Port, url?: string, notifying?: boolean } = {}
     try {
         return await agent.request(packet, {
             documentId: sender.documentId,
@@ -74,6 +80,7 @@ async function relay(packet: Bytes, sender: chrome.runtime.MessageSender, connec
                             connection.abort()
                         })
                         port.onMessage.addListener(({ pin, remember }: { pin: unknown, remember: unknown }) => {
+                            ui.clearPrompt?.()
                             if (typeof pin !== "string" || pin.length > 8) {
                                 answer.reject(Error("Invalid PIN."))
                                 return
@@ -83,17 +90,32 @@ async function relay(packet: Bytes, sender: chrome.runtime.MessageSender, connec
                         port.postMessage({ label, client, attempts, canRemember })
                     },
                 }
-                void chrome.windows.create({ url, type: "popup", width: 440, height: canRemember ? 586 : 480, focused: true })
-                    .catch(answer.reject)
+                const id = crypto.randomUUID()
+                const focus = (clicked: string) => {
+                    if (clicked !== id) return
+                    void windowReady.then(win => {
+                        if (ui.clearPrompt && win?.id !== undefined) {
+                            return chrome.windows.update(win.id, { focused: true })
+                        }
+                    }).catch(() => undefined)
+                }
+                const windowReady = chrome.windows.create({
+                    url, type: "popup", width: 440, height: canRemember ? 586 : 480, focused: true,
+                })
+                void windowReady.catch(answer.reject)
+                chrome.notifications.onClicked.addListener(focus)
+                const notification = notify(id, label, "Click to enter your PIN").catch(() => undefined)
+                ui.clearPrompt = () => {
+                    delete ui.clearPrompt
+                    chrome.notifications.onClicked.removeListener(focus)
+                    void notification.then(created => { if (created) void chrome.notifications.clear(id) })
+                }
                 return answer.promise
             },
             async notify(label, signal) {
                 ui.notifying = true
                 signal.addEventListener("abort", () => { void chrome.notifications.clear(notice) }, { once: true })
-                const id = await chrome.notifications.create(notice, {
-                    type: "basic", title: client + " · Touch your key to sign", iconUrl: "icon.png",
-                    message: "PIV " + label.slot + " · " + label.fingerprint, requireInteraction: true,
-                })
+                const id = await notify(notice, label, "Touch your key to sign")
                 if (!id) throw Error("PIN reuse unavailable.")
             },
         }, connection.signal)
@@ -104,6 +126,7 @@ async function relay(packet: Bytes, sender: chrome.runtime.MessageSender, connec
         return Uint8Array.of(5)
     } finally {
         if (popup?.url === ui.url) popup = undefined
+        ui.clearPrompt?.()
         ui.view?.disconnect()
         if (ui.notifying) void chrome.notifications.clear(notice)
     }

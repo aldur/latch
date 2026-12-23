@@ -79,6 +79,9 @@ export async function launch(preselect = true) {
         const idle = chrome.idle.onStateChanged
         const register = idle.addListener.bind(idle)
         idle.addListener = cb => { self.lock = cb; register(cb) }
+        const clicks = chrome.notifications.onClicked
+        const listen = clicks.addListener.bind(clicks)
+        clicks.addListener = cb => { self.clickNotice = cb; listen(cb) }
         const create = chrome.notifications.create.bind(chrome.notifications)
         chrome.notifications.create = (id, opts) => { self.notice = opts; return create(id, opts) }
     ` + readFileSync(script, "utf8"))
