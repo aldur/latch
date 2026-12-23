@@ -1,7 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from "vitest"
 import { Agent, type Answer, type Client } from "../lib/agent.js"
 import { Card } from "../lib/piv.js"
-import { field, simulateCard } from "./card.js"
+import { field, key, simulateCard } from "./card.js"
 
 afterEach(() => { vi.useRealTimers() })
 
@@ -55,6 +55,28 @@ test.each([true, false])("list and sign only with selected keys with metadata=%s
     expect(signed).toEqual([0x95])
     expect(prompt).toHaveBeenCalledOnce()
     expect(agent.hasPin).toBe(true)
+})
+
+test("switch cards in the same slot without reopening the toolbar", async () => {
+    const { card, slots, selected, agent, saved, client, sign, objects } = await fixture()
+    const other = key()
+    slots.set(0x20, other)
+    card.slotKey = other
+    card.serial++
+    const list = () => agent.request(Uint8Array.of(11), client)
+    expect(await list()).toEqual(Uint8Array.of(12, 0, 0, 0, 0))
+    await expect(sign()).rejects.toThrow("unavailable")
+    const [, choice] = await agent.discover()
+    expect(choice.slot).toBe("95")
+    expect(choice.selected).toBe(false)
+    saved[choice.id] = true
+    objects.clear()
+    expect(await list()).toEqual(Uint8Array.of(12, 0, 0, 0, 1, ...field(other.blob), ...field(Buffer.from("PIV 95"))))
+    card.serial--
+    slots.set(0x20, selected)
+    card.slotKey = selected
+    expect((await sign())[0]).toBe(14)
+    expect([...objects]).toEqual([0x20])
 })
 
 test("select duplicate certificates by slot and advertise only one copy", async () => {

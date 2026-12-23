@@ -24,13 +24,22 @@ function selectionId(slot: string, fingerprint: string) {
     return slot + "/" + fingerprint
 }
 
-async function scan(card: Card, saved: Record<string, unknown>, requested?: Bytes) {
-    const target = requested && await fingerprint(requested)
+type Selection = Record<string, unknown>
+
+function selectedSlots(saved: Selection, target?: string) {
+    if (target) return slots.filter(([slot]) => saved[selectionId(slot.toString(16), target)] === true)
+    const names = new Set<string>()
+    for (const [id, selected] of Object.entries(saved)) {
+        if (selected === true) names.add(id.split("/", 1)[0])
+    }
+    return slots.filter(([slot]) => names.has(slot.toString(16)))
+}
+
+async function scan(card: Card, saved: Selection, candidates: typeof slots, target?: string) {
     const serial = await card.serial()
     const keys = []
-    for (const [slot, object] of slots) {
+    for (const [slot, object] of candidates) {
         const name = slot.toString(16)
-        if (target && saved[selectionId(name, target)] !== true) continue
         const certificate = await card.certificate(object)
         if (!certificate) continue
         let key, policy, blob, digest
@@ -58,23 +67,15 @@ async function scan(card: Card, saved: Record<string, unknown>, requested?: Byte
         if (target === label.fingerprint) break
     }
     keys.sort((a, b) => Number(b.curve === "P-384") - Number(a.curve === "P-384"))
-    const choices = keys.map(({ label, id, selected }) => ({ ...label, id, selected }))
-    // SSH identifies keys by public key. The toolbar must show each slot.
-    const seen = new Set<string>()
-    const selected = keys.filter(k => {
-        if (!k.selected || seen.has(k.label.fingerprint)) return false
-        seen.add(k.label.fingerprint)
-        return true
-    })
-    return { selected, choices }
+    return keys
 }
 
-type Inventory = Awaited<ReturnType<typeof scan>>
+type CardKey = Awaited<ReturnType<typeof scan>>[number]
 const promptTime = 45_000
 
 interface Platform {
     connect<T>(controller: AbortController, work: (card: Card) => Promise<T>): Promise<T>
-    selection(): Promise<Record<string, unknown>>
+    selection(): Promise<Selection>
     locked(): Promise<boolean>
     canNotify(): Promise<boolean>
     checkTab(tab: number): Promise<unknown>
@@ -128,23 +129,56 @@ export class Agent {
         this.active?.controller.abort()
     }
 
-    discover(signal?: AbortSignal) {
-        return this.run(signal, (_, keys) => keys.choices)
+    private list(mode: "all" | "selected", signal?: AbortSignal) {
+        return this.run(signal, "list", async ({ controller }, saved) => {
+            const candidates = mode === "all" ? slots : selectedSlots(saved)
+            const keys = candidates.length
+                ? await this.platform.connect(controller, card => scan(card, saved, candidates))
+                : []
+            const entry = this.cached
+            if (entry && !keys.some(k => k.selected && sameKey(k.binding, entry.binding))) this.clear()
+            return keys
+        })
+    }
+
+    async discover(signal?: AbortSignal) {
+        const keys = await this.list("all", signal)
+        return keys.map(({ label, id, selected }) => ({ ...label, id, selected }))
     }
 
     async request(packet: Bytes, client: Client, signal?: AbortSignal) {
-        if (packet.length === 1 && packet[0] === 11) return this.run(signal, (_, keys) => identities(keys.selected))
+        if (packet.length === 1 && packet[0] === 11) {
+            const keys = await this.list("selected", signal)
+            // SSH identifies keys by public key. Keep the first selected slot.
+            const seen = new Set<string>()
+            return identities(keys.filter(k => {
+                if (!k.selected || seen.has(k.label.fingerprint)) return false
+                seen.add(k.label.fingerprint)
+                return true
+            }))
+        }
         if (packet[0] !== 13) throw Error("Invalid SSH request.")
         const request = parseSign(packet)
-        return this.run(signal, (card, keys, op) => this.sign(card, keys, request, client, op), request.blob)
+        return this.run(signal, "sign", async (op, saved) => {
+            const target = await fingerprint(request.blob)
+            const candidates = selectedSlots(saved, target)
+            if (!candidates.length) throw Error("Key unavailable.")
+            return this.platform.connect(op.controller, async card => {
+                const keys = await scan(card, saved, candidates, target)
+                op.controller.signal.throwIfAborted()
+                const key = keys.find(k => k.selected && equal(k.blob, request.blob))
+                if (!key) throw Error("Key unavailable.")
+                return this.sign(card, key, request, client, op)
+            })
+        })
     }
 
-    private async run<T>(signal: AbortSignal | undefined,
-        work: (card: Card, keys: Inventory, op: Operation) => Promise<T> | T, requested?: Bytes) {
+    private async run<T>(signal: AbortSignal | undefined, action: "list" | "sign",
+        work: (op: Operation, saved: Selection) => Promise<T>) {
         signal?.throwIfAborted()
         if (this.active) throw Error("The card is busy. Try again.")
         const controller = new AbortController()
-        const op: Operation = { controller, signing: !!requested }
+        const op: Operation = { controller, signing: action === "sign" }
         this.active = op
         const cancelled = Error("Cancelled.")
         const cancel = () => { controller.abort(cancelled) }
@@ -152,13 +186,9 @@ export class Agent {
         try {
             if (await this.platform.locked()) throw Error("Screen locked.")
             controller.signal.throwIfAborted()
-            const result = await this.platform.connect(controller, async card => {
-                const keys = await scan(card, await this.platform.selection(), requested)
-                const entry = this.cached
-                if (!requested && entry && !keys.selected.some(k => sameKey(k.binding, entry.binding))) this.clear()
-                controller.signal.throwIfAborted()
-                return work(card, keys, op)
-            })
+            const saved = await this.platform.selection()
+            controller.signal.throwIfAborted()
+            const result = await work(op, saved)
             // Publish a PIN only after signature verification and a successful card reset.
             controller.signal.throwIfAborted()
             if (op.pending) this.remember(op.pending)
@@ -206,7 +236,7 @@ export class Agent {
         return entry
     }
 
-    private async authorize(op: Operation, client: Client, key: Inventory["selected"][number],
+    private async authorize(op: Operation, client: Client, key: CardKey,
         attempts: number | null, policy?: string) {
         const { signal } = op.controller
         const { tab, documentId } = client
@@ -257,9 +287,7 @@ export class Agent {
         }
     }
 
-    private async sign(card: Card, keys: Inventory, request: ReturnType<typeof parseSign>, client: Client, op: Operation) {
-        const key = keys.selected.find(k => equal(k.blob, request.blob))
-        if (!key) throw Error("Key unavailable.")
+    private async sign(card: Card, key: CardKey, request: ReturnType<typeof parseSign>, client: Client, op: Operation) {
         const { input, finish } = await prepare(key, request)
         const policy = key.policy ?? await attestedPolicy(card, key.slot, key)
         const attempts = await card.attempts()
