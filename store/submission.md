@@ -2,8 +2,9 @@
 
 1. Sign in at https://chrome.google.com/webstore/devconsole with a
    registered developer account. Check the publisher and contact details.
-2. Upload only `latch.zip`. For an update, use the existing item and
-   check that the version increased.
+2. Open Latch (ID `emfmloecdlanifhnlagbceeegpgccngi`).
+   Upload only `latch.zip`. For an update, check that the version
+   number increased.
 3. Use `listing.md`, `icon.png` and `screenshot.png`. Select English
    and Developer Tools. The screenshot uses a simulated card.
 4. Review and publish `privacy.md` at a public URL. Enter that URL in
