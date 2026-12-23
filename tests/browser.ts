@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -26,6 +27,35 @@ export function request(page: Page, app: string, packet: number[]) {
 
 export const none = [12, 0, 0, 0, 0]
 
+async function start(dir: string, app: string, ...peers: string[]) {
+    const paths = [app, ...peers].join(",")
+    const ctx = await chromium.launchPersistentContext("", {
+        channel: "chromium", executablePath: process.env.CHROMIUM,
+        args: ["--disable-extensions-except=" + paths, "--load-extension=" + paths],
+    })
+    onTestFinished(async () => {
+        await ctx.close()
+        rmSync(dir, { recursive: true, force: true })
+    })
+    ctx.setDefaultTimeout(5000)
+    const agent = id(app)
+    const worker = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent("serviceworker")
+    assert.equal(worker.url(), "chrome-extension://" + agent + "/worker.js")
+    async function popup() {
+        const page = await ctx.newPage()
+        await page.goto("chrome-extension://" + agent + "/index.html")
+        return page
+    }
+    return { ctx, agent, worker, popup }
+}
+
+export async function openPackage() {
+    const dir = mkdtempSync(join(tmpdir(), "gsc-"))
+    execFileSync("unzip", ["-q", "gsc-384.zip", "-d", dir])
+    const { agent, popup } = await start(dir, dir)
+    return { agent, page: await popup() }
+}
+
 export async function launch(preselect = true) {
     const dir = mkdtempSync(join(tmpdir(), "gsc-"))
     const app = join(dir, "agent")
@@ -52,32 +82,19 @@ export async function launch(preselect = true) {
         const create = chrome.notifications.create.bind(chrome.notifications)
         chrome.notifications.create = (id, opts) => { self.notice = opts; return create(id, opts) }
     ` + readFileSync(script, "utf8"))
-    const paths = [app, peer, reader].join(",")
-    const ctx = await chromium.launchPersistentContext("", {
-        channel: "chromium", executablePath: process.env.CHROMIUM,
-        args: ["--disable-extensions-except=" + paths, "--load-extension=" + paths],
-    })
-    onTestFinished(async () => {
-        await ctx.close()
-        rmSync(dir, { recursive: true, force: true })
-    })
-    ctx.setDefaultTimeout(5000)
+    const { ctx, agent, worker, popup } = await start(dir, app, peer, reader)
     const client = await ctx.newPage()
     await client.goto("chrome-extension://" + id(peer) + "/manifest.json")
     const fixture = await ctx.newPage()
     await fixture.goto("chrome-extension://" + id(reader) + "/manifest.json")
     const readerFixture = await connectReader(fixture)
     const { card, selected, challenge } = readerFixture
-    const agent = id(app)
-    const worker = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent("serviceworker")
-    assert.equal(worker.url(), "chrome-extension://" + agent + "/worker.js")
     function signRequest(blob: Buffer, flags = 0) {
         return [13, ...field(blob), ...field(challenge), 0, 0, 0, flags]
     }
     const state = { packet: signRequest(selected.blob), notifications: true }
     async function setup() {
-        const page = await ctx.newPage()
-        await page.goto("chrome-extension://" + agent + "/index.html")
+        const page = await popup()
         await page.getByText("PIV 95", { exact: false }).waitFor()
         return page
     }

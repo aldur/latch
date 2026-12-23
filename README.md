@@ -1,12 +1,25 @@
 # GSC 384
 
-Use PIV keys for SSH in ChromeOS Terminal and Secure Shell. The agent
-starts when the client connects. It needs no open tab or Linux guest.
+GSC 384 is an experimental SSH agent for ChromeOS Terminal and Secure
+Shell. It uses PIV keys through Smart Card Connector. It needs no open
+tab or Linux guest.
+
+## Get the extension
+
+[Build the ZIP locally](#build-and-test) or download the `gsc-384`
+artifact from a tagged GitHub Actions build. Extract the artifact and
+verify the ZIP inside it with the GitHub CLI. Use the repository and
+tag you trust. Stop if verification fails.
+
+```sh
+gh attestation verify gsc-384.zip -R OWNER/REPO --source-ref refs/tags/v0.1.0 \
+  --signer-workflow OWNER/REPO/.github/workflows/extension.yml
+```
 
 ## Setup
 
 1. Use ChromeOS 140 or later. Start [Smart Card Connector][gsc] with
-   one PIV reader. Disconnect other card clients, including Wicket.
+   one PIV reader. Disconnect other card clients.
 2. Extract `gsc-384.zip` outside guest shares. In `chrome://extensions`,
    enable **Developer mode**. Select **Load unpacked** and the folder
    that contains `manifest.json`.
@@ -18,11 +31,17 @@ starts when the client connects. It needs no open tab or Linux guest.
 5. Connect. Check the client, slot and fingerprint in the PIN window.
    Enter your PIV PIN and select **Sign**. Touch the key if it flashes.
 
-## What the agent can do
+Unpacked extensions do not update automatically. To update, build or
+verify a new ZIP. Replace the contents of the same folder and select
+**Reload** in `chrome://extensions`.
 
-The toolbar shows keys from uncompressed PIV certificates in slots 9a,
+## Key selection
+
+The agent reads uncompressed PIV certificates from slots 9a,
 9c, 9d, 9e and 82 through 95. It supports P-384, P-256 and RSA-2048 with
-SHA-2. It shows each public key once.
+SHA-2. The toolbar shows each slot. SSH lists each selected public key
+once. If several selected slots hold the same key, the agent uses the
+first in the order above.
 
 No key is selected by default. Chrome saves the selected slots and public
 key fingerprints in the local profile. SSH can list and use only those
@@ -45,6 +64,10 @@ The agent takes exclusive access during each scan or signature request,
 including the PIN prompt. It resets the card when it releases the reader.
 The prompt expires after 45 seconds.
 
+The prompt identifies the client and key. The agent cannot verify the
+destination or purpose of a signature. Sign only if you started the
+request. [Report a security issue](SECURITY.md).
+
 ## PIN reuse
 
 Select **Remember PIN for 15 minutes** to enter the PIN once. This option
@@ -52,10 +75,9 @@ requires notifications, a card serial number and at least two PIN attempts
 left. The metadata or attestation must show **PIN Once** and **Touch Always**.
 
 **With agent forwarding, a remote server can request signatures without
-another prompt.** The agent cannot verify the server or restrict signatures
-to Git commits. On reuse, it sends a notification with the client, slot
-and fingerprint. Check these before you touch the key. If you did not
-start the request, do not touch the key.
+another PIN prompt.** On reuse, the agent sends a notification with the
+client, slot and fingerprint. Check these before you touch the key.
+If you did not start the request, do not touch the key.
 
 The agent keeps one encrypted PIN in memory for the same page, reader,
 card, slot and certificate. Signing does not extend the time limit.
@@ -69,7 +91,7 @@ removal and reinsertion between requests. To clear the PIN now, select
 
 On Linux with Nix, run `nix develop -c bash ci.sh`.
 
-For other systems, use Node.js 24, Corepack and Info-ZIP.
+For other systems, use Node.js 24, Corepack and Info-ZIP (`zip` and `unzip`).
 Corepack reads the pnpm version and hash from [package.json](package.json).
 The build downloads the Connector client and license and checks both hashes.
 
@@ -83,7 +105,8 @@ pnpm test
 
 Use `pnpm run test:short` to test the agent in Node.js.
 `pnpm test` also builds `dist/` and `gsc-384.zip` and runs the extension in
-Chromium with a simulated card. Set `CHROMIUM` to use an installed browser.
+Chromium with a simulated card. It also loads the ZIP without the Connector
+and checks the error message. Set `CHROMIUM` to use an installed browser.
 For local development, load `dist/` as the unpacked extension.
 
 CI runs `ci.sh` and uploads the ZIP as `gsc-384`.
@@ -93,13 +116,6 @@ Review new releases before you update the version and hashes.
 Each `Agent` in `lib/agent.ts` controls one request at a time and owns
 its PIN cache. The code in `extension/` connects the agent to Chrome and
 Smart Card Connector.
-
-For a tagged GitHub Actions build, download the artifact and verify the
-ZIP inside it. Substitute the repository and tag you trust.
-
-```sh
-gh attestation verify gsc-384.zip -R OWNER/REPO --source-ref refs/tags/v0.1.0
-```
 
 The agent adapts the [ChromiumOS Secure Shell backend][src].
 

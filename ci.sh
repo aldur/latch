@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-awk 'length > 80 { print FNR ": over 80 characters"; bad=1 }
-     END { exit bad }' README.md
+awk 'length > 80 { print FILENAME ":" FNR ": over 80 characters"; bad=1 }
+     END { exit bad }' README.md SECURITY.md
 version=$(jq -er .version extension/manifest.json)
 if [[ ${GITHUB_REF:-} == refs/tags/* && $GITHUB_REF != "refs/tags/v$version" ]]; then
     echo "Expected tag v$version" >&2

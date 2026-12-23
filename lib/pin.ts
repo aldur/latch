@@ -1,3 +1,4 @@
+// Copyright 2018 The ChromiumOS Authors
 // Adapted from ChromiumOS Secure Shell's lib_credential_cache.js. See lib/LICENSE.
 import type { Bytes } from "./piv.js"
 

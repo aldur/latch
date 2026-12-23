@@ -66,7 +66,7 @@ port.onMessage.addListener((message: State) => {
     } else if ("label" in message) {
         document.title = "PIV PIN · GSC 384"
         element("#approval").hidden = false
-        element("#client").textContent = message.client + " requested a signature. Only sign if you started it."
+        element("#client").textContent = message.client + " requested a signature. GSC 384 cannot verify its purpose. Sign only if you started the request."
         showKey(message.label)
         if (message.attempts !== null) element("#attempts").textContent = "Attempts left: " + String(message.attempts)
         element("#cache").hidden = !message.canRemember

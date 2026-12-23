@@ -2,13 +2,20 @@ import assert from "node:assert/strict"
 import { createHash, verify } from "node:crypto"
 import { test } from "vitest"
 import type { Page } from "playwright-core"
-import { launch, none, request } from "./browser.js"
+import { launch, none, openPackage, request } from "./browser.js"
 import { key, read, rsaKey } from "./card.js"
 
 async function forgetAll(settings: Page) {
     await settings.getByRole("button", { name: "Forget all keys" }).click()
     await settings.getByText("All key selections cleared.").waitFor()
 }
+
+test("the release ZIP starts without Smart Card Connector and keeps the PIN form hidden", async () => {
+    const { page, agent } = await openPackage()
+    assert.equal(await page.locator("code").innerText(), "--ssh-agent=" + agent)
+    await page.getByText("Check Smart Card Connector and its permissions.", { exact: true }).waitFor()
+    assert.equal(await page.locator("#pin").isVisible(), false)
+})
 
 test("only selected keys are listed and available to authorized clients", async () => {
     const { card, selected, objects, state, ctx, client, agent, fixture, setup, select } = await launch(false)

@@ -1,3 +1,4 @@
+// Copyright 2017 The ChromiumOS Authors
 // Adapted from ChromiumOS Secure Shell. See lib/LICENSE.
 import { base64, equal, hex } from "@peculiar/utils"
 import { attestedPolicy, certificateKey, metadata, type Bytes, type Card } from "./piv.js"
@@ -27,7 +28,6 @@ async function scan(card: Card, saved: Record<string, unknown>, requested?: Byte
     const target = requested && await fingerprint(requested)
     const serial = await card.serial()
     const keys = []
-    const seen = new Set<string>()
     for (const [slot, object] of slots) {
         const name = slot.toString(16)
         if (target && saved[selectionId(name, target)] !== true) continue
@@ -39,14 +39,12 @@ async function scan(card: Card, saved: Record<string, unknown>, requested?: Byte
             if (!key) continue
             blob = encodeKey(key)
             digest = await fingerprint(blob)
-            if (seen.has(digest)) continue
             policy = await metadata(card, slot, key)
         } catch {
             // A stale certificate must not hide valid keys in other slots.
             card.signal.throwIfAborted()
             continue
         }
-        seen.add(digest)
         const label = {
             serial,
             slot: name,
@@ -56,12 +54,18 @@ async function scan(card: Card, saved: Record<string, unknown>, requested?: Byte
         const id = selectionId(name, label.fingerprint)
         const certificateId = hex.encode(await crypto.subtle.digest("SHA-256", certificate))
         const binding = { reader: card.reader, serial, slot, certificateId, policy }
-        keys.push({ ...key, blob, slot, object, label, certificate, policy, id, binding })
+        keys.push({ ...key, blob, slot, object, label, certificate, policy, id, binding, selected: saved[id] === true })
         if (target === label.fingerprint) break
     }
     keys.sort((a, b) => Number(b.curve === "P-384") - Number(a.curve === "P-384"))
-    const selected = keys.filter(k => saved[k.id] === true)
-    const choices = keys.map(k => ({ ...k.label, id: k.id, selected: selected.includes(k) }))
+    const choices = keys.map(({ label, id, selected }) => ({ ...label, id, selected }))
+    // SSH identifies keys by public key. The toolbar must show each slot.
+    const seen = new Set<string>()
+    const selected = keys.filter(k => {
+        if (!k.selected || seen.has(k.label.fingerprint)) return false
+        seen.add(k.label.fingerprint)
+        return true
+    })
     return { selected, choices }
 }
 

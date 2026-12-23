@@ -57,6 +57,28 @@ test.each([true, false])("list and sign only with selected keys with metadata=%s
     expect(agent.hasPin).toBe(true)
 })
 
+test("select duplicate certificates by slot and advertise only one copy", async () => {
+    const { slots, selected, agent, saved, client, sign, signed } = await fixture()
+    slots.set(0x1e, selected)
+    const keys = await agent.discover()
+    expect(keys.map(k => [k.slot, k.selected])).toEqual([["93", false], ["95", true]])
+
+    async function check(slot: string) {
+        const list = await agent.request(Uint8Array.of(11), client)
+        expect(list).toEqual(Uint8Array.of(12, 0, 0, 0, 1, ...field(selected.blob), ...field(Buffer.from("PIV " + slot))))
+        await sign()
+        expect(signed.at(-1)).toBe(parseInt(slot, 16))
+    }
+    await check("95")
+    saved[keys[0].id] = true
+    expect((await agent.discover()).map(k => k.selected)).toEqual([true, true])
+    await check("93")
+    saved[keys[0].id] = false
+    saved[keys[1].id] = false
+    expect(await agent.request(Uint8Array.of(11), client)).toEqual(Uint8Array.of(12, 0, 0, 0, 0))
+    await expect(sign()).rejects.toThrow("unavailable")
+})
+
 test("agents with the same card and client have independent credentials", async () => {
     const { platform, agent, sign, client, prompt } = await fixture()
     const other = new Agent(platform)

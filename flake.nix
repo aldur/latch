@@ -18,6 +18,7 @@
               gawk
               jq
               zip
+              unzip
             ];
             CHROMIUM = pkgs.lib.getExe pkgs.ungoogled-chromium;
             FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };

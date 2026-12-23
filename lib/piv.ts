@@ -1,3 +1,4 @@
+// Copyright 2017 The ChromiumOS Authors
 // Adapted from ChromiumOS Secure Shell. See lib/LICENSE.
 import { ECParameters, id_ecPublicKey, id_secp256r1, id_secp384r1 } from "@peculiar/asn1-ecc"
 import { id_rsaEncryption, RSAPublicKey } from "@peculiar/asn1-rsa"

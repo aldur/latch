@@ -1,3 +1,4 @@
+// Copyright 2017 The ChromiumOS Authors
 // Adapted from ChromiumOS Secure Shell. See lib/LICENSE.
 import { Card } from "../lib/piv.js"
 

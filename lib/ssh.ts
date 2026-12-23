@@ -1,3 +1,4 @@
+// Copyright 2017 The ChromiumOS Authors
 // Adapted from ChromiumOS Secure Shell. See lib/LICENSE.
 import { ECDSASigValue } from "@peculiar/asn1-ecc"
 import { AsnParser } from "@peculiar/asn1-schema"
