@@ -67,22 +67,28 @@ removal and reinsertion between requests. To clear the PIN now, select
 
 ## Build and test
 
-Use Node.js 24 and Info-ZIP. The build downloads the Connector client
-and license. It checks both against the hashes in [package.json](package.json).
-GitHub Actions checks for new Connector releases each week. Review the
-release before you update the version and hashes.
+On Linux with Nix, run `nix develop -c bash ci.sh`.
+
+For other systems, use Node.js 24, Corepack and Info-ZIP.
+Corepack reads the pnpm version and hash from [package.json](package.json).
+The build downloads the Connector client and license and checks both hashes.
 
 ```sh
-npm ci --ignore-scripts
-npm run lint
-node_modules/.bin/playwright-core install --no-shell chromium
-npm test
+corepack enable pnpm
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm run lint
+pnpm exec playwright-core install --no-shell chromium
+pnpm test
 ```
 
-Use `npm run test:short` to test the agent in Node.js.
-`npm test` also builds `dist/` and `gsc-384.zip` and runs the extension in
+Use `pnpm run test:short` to test the agent in Node.js.
+`pnpm test` also builds `dist/` and `gsc-384.zip` and runs the extension in
 Chromium with a simulated card. Set `CHROMIUM` to use an installed browser.
 For local development, load `dist/` as the unpacked extension.
+
+CI runs `ci.sh` and uploads the ZIP as `gsc-384`.
+Weekly and manual runs audit dependencies and check for Connector releases.
+Review new releases before you update the version and hashes.
 
 Each `Agent` in `lib/agent.ts` controls one request at a time and owns
 its PIN cache. The code in `extension/` connects the agent to Chrome and

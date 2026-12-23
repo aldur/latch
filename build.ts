@@ -3,7 +3,6 @@ import { createHash } from "node:crypto"
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { build } from "esbuild"
 import manifest from "./extension/manifest.json" with { type: "json" }
-import lock from "./package-lock.json" with { type: "json" }
 import pkg from "./package.json" with { type: "json" }
 
 const { repo, version } = pkg.connector
@@ -25,18 +24,20 @@ const license = await download(
     `https://raw.githubusercontent.com/${repo}/${version}/LICENSE`,
     pkg.connector.licenseSha256,
 )
-if (manifest.version !== lock.version) throw Error("Version mismatch.")
-const notices = ["LICENSE", "lib/LICENSE", ...Object.entries(lock.packages)
-    .filter(([path, meta]) => path && !("dev" in meta && meta.dev))
-    .map(([path]) => path + "/LICENSE")]
+if (manifest.version !== pkg.version) throw Error("Version mismatch.")
+const licenses = execFileSync("pnpm", ["licenses", "list", "--prod", "--json"], { encoding: "utf8" })
+const packages = JSON.parse(licenses) as Record<string, { name: string, paths: string[] }[]>
+const notices = ["LICENSE", "lib/LICENSE"].map(path => path + "\n" + readFileSync(path, "utf8"))
+for (const { name, paths } of Object.values(packages).flat()) {
+    for (const path of paths) notices.push("node_modules/" + name + "/LICENSE\n" + readFileSync(path + "/LICENSE", "utf8"))
+}
 
 const out = "dist"
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out)
 for (const file of ["index.html", "style.css", "icon.png"]) copyFileSync("extension/" + file, out + "/" + file)
 writeFileSync(out + "/connector.js", client)
-writeFileSync(out + "/licenses.txt",
-    notices.map(path => path + "\n" + readFileSync(path, "utf8")).join("\n") + "\n" + license.toString())
+writeFileSync(out + "/licenses.txt", notices.join("\n") + "\n" + license.toString())
 writeFileSync(out + "/manifest.json", JSON.stringify({ ...manifest, $schema: undefined }))
 await build({
     entryPoints: ["extension/worker.ts", "extension/ui.ts"],
