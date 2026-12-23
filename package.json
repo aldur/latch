@@ -1,0 +1,38 @@
+{
+  "name": "gsc-384",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "tsc --noEmit && eslint . --max-warnings 0",
+    "build": "tsc -p tsconfig.build.json && node build.ts",
+    "test": "npm run build && vitest run",
+    "test:short": "vitest run --project node"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@fast-check/vitest": "0.6.2",
+    "@stylistic/eslint-plugin": "6.1.0",
+    "@types/chrome": "0.3.10",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "playwright-core": "1.66.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@peculiar/asn1-ecc": "3.2.0",
+    "@peculiar/asn1-rsa": "3.2.0",
+    "@peculiar/asn1-schema": "3.2.0",
+    "@peculiar/asn1-x509": "3.2.0",
+    "@peculiar/utils": "4.1.2"
+  },
+  "connector": {
+    "repo": "GoogleChromeLabs/chromeos_smart_card_connector",
+    "version": "1.7.0",
+    "clientSha256": "8c9f2c564aa184fc645cdcbb1318ca61d26236c6926b42c011d8c05e19278ebf",
+    "licenseSha256": "d17dffe2f5429fedc34fe5a15dfabd4d2b96aa9277dbb34af99cd42b25d85d17"
+  }
+}
