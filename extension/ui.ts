@@ -47,7 +47,18 @@ let failed = false
 
 if (!location.hash) {
     element("#setup").hidden = false
-    element("code").textContent = "--ssh-agent=" + chrome.runtime.id
+    const option = "--ssh-agent=" + chrome.runtime.id
+    element("code").textContent = option
+    const copy = element("#copy")
+    copy.onclick = () => {
+        void navigator.clipboard.writeText(option).then(() => {
+            copy.textContent = "Copied"
+            setTimeout(() => { copy.textContent = "Copy" }, 2000)
+        }).catch(() => {
+            element("#copy-help").textContent = "Select the option and press Ctrl+C to copy it."
+        })
+    }
+    element("#setup ul").after(statusLine)
     statusLine.textContent = "Reading certificates…"
 }
 

@@ -23,7 +23,7 @@ The server must already accept the matching SSH public key.
    Connector prompt to the GSC 384 ID in `chrome://extensions`.
 3. Under **PIV keys**, check the fingerprints and select your keys.
    GSC 384 starts with no keys selected.
-4. Copy the full `--ssh-agent=…` option into **SSH relay server options**
+4. Select **Copy**. Paste the option into **SSH relay server options**
    for your Terminal or Secure Shell connection. Replace any previous
    `--ssh-agent` option. You can now close the popup.
 5. Connect. If a PIN window opens, check the client, slot and fingerprint.

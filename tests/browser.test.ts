@@ -21,6 +21,11 @@ test("the release ZIP starts without Smart Card Connector and keeps the PIN form
     assert.equal(await page.locator("code").innerText(), "--ssh-agent=" + agent)
     await page.getByText("Check Smart Card Connector and its permissions.", { exact: true }).waitFor()
     assert.equal(await page.locator("#pin").isVisible(), false)
+    await page.getByRole("button", { name: "Copy" }).click()
+    await page.getByRole("button", { name: "Copied" }).waitFor()
+    await page.evaluate(() => { document.body.appendChild(document.createElement("input")).focus() })
+    await page.keyboard.press("Control+v")
+    assert.equal(await page.locator("body > input").inputValue(), "--ssh-agent=" + agent)
 })
 
 test("only selected keys are listed and available to authorized clients", async () => {
@@ -424,7 +429,7 @@ test("a PIN prompt expires despite clock rollback and a failed reset", async () 
     const prior = card.attempts
     card.failReset = true
     await rollback(45_000)
-    await page.click("button:last-child")
+    await page.getByRole("button", { name: "Sign", exact: true }).click()
     assert.deepEqual(await expired, [5])
     await page.getByText("Request expired.").waitFor()
     await page.close()

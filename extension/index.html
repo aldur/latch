@@ -10,14 +10,19 @@
       GSC 384
     </header>
     <section id="setup" hidden>
-      <h1>SSH relay server options</h1>
-      <p>Use this option in Terminal or Secure Shell.</p>
-      <code></code>
-      <button id="reset">Reset card</button>
-      <button id="forget-all">Forget all keys</button>
-      <h2>PIV keys</h2>
-      <p>Only select keys you trust for SSH. The card controls when a PIN or touch is required.</p>
+      <h1>PIV keys</h1>
+      <p>Select only keys you trust for SSH. Your card controls when you need a PIN or touch.</p>
       <ul></ul>
+      <h2>SSH relay server options</h2>
+      <p id="copy-help" role="status">Paste this option into Terminal or Secure Shell.</p>
+      <div class="option">
+        <code></code>
+        <button id="copy" aria-live="polite">Copy</button>
+      </div>
+      <footer>
+        <button id="reset">Reset card</button>
+        <button id="forget-all">Forget all keys</button>
+      </footer>
     </section>
     <section id="approval" hidden>
       <h1>Sign with this key?</h1>

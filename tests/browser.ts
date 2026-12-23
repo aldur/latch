@@ -121,7 +121,7 @@ export async function launch(preselect = true) {
         assert.equal(card.held, false)
         async function submit(pin: string) {
             await page.fill("#pin", pin)
-            await page.click("button:last-child")
+            await page.getByRole("button", { name: "Sign", exact: true }).click()
         }
         if (action === "close") await page.close()
         else {
