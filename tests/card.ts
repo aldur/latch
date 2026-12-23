@@ -35,8 +35,7 @@ export function key() {
         spki, Buffer.from("300a06082b06010505070624030100710100fe00", "hex"),
     ])
     const blob = Buffer.concat([field(Buffer.from("ecdsa-sha2-nistp384")), field(Buffer.from("nistp384")), field(spki.subarray(-97))])
-    const material = tlv(0x86, spki.subarray(-97))
-    return { certificate, blob, publicKey, privateKey, material, algorithm: 0x14 }
+    return { certificate, blob, publicKey, privateKey }
 }
 
 export function rsaKey(template: Buffer<ArrayBuffer>) {
@@ -50,8 +49,7 @@ export function rsaKey(template: Buffer<ArrayBuffer>) {
     const n = Buffer.from(jwk.n, "base64url")
     const e = Buffer.from(jwk.e, "base64url")
     const blob = Buffer.concat([field(Buffer.from("ssh-rsa")), field(e), field(Buffer.from([0, ...n]))])
-    const material = Buffer.concat([tlv(0x81, n), tlv(0x82, e)])
-    return { certificate, blob, publicKey, privateKey, material, algorithm: 7 }
+    return { certificate, blob, publicKey, privateKey }
 }
 
 function attest(pair: ReturnType<typeof key>, policy: number[]) {
@@ -62,7 +60,7 @@ function attest(pair: ReturnType<typeof key>, policy: number[]) {
     return Buffer.from(AsnSerializer.serialize(cert))
 }
 
-export function simulateCard() {
+function simulateCard() {
     const selected = key()
     const slots = new Map([[0x1e, key()], [0x20, selected]])
     const challenge = Buffer.from("GSC 384 test")
@@ -70,10 +68,10 @@ export function simulateCard() {
     const objects = new Set<number>()
     const card = {
         signer: selected.privateKey, slotKey: selected, resets: 0, attempts: 0,
-        validPin: "363534333231ffff", tries: 3, readerName: "YubiKey", serial: 1,
+        validPin: "363534333231ffff", tries: 3, serial: 1,
         policy: [2, 2], metadata: true, attestation: true, rsaHash: "",
         malformed: false, disconnected: false, verified: false, held: false, connects: 0,
-        removed: false, failReset: false, failEnd: false, selected: true,
+        removed: false, failReset: false, failEnd: false,
         waiting: undefined as PromiseWithResolvers<undefined> | undefined,
         touch: undefined as PromiseWithResolvers<undefined> | undefined,
     }
@@ -83,20 +81,17 @@ export function simulateCard() {
         const c = Buffer.from(command)
         let data = Buffer.alloc(0)
         switch (c[1]) {
-            case 0xa4: card.selected = true; break
+            case 0xa4: break
             case 0xfd: return [5, card.metadata ? 7 : 2, 1, 144, 0]
             case 0xf8:
                 data = Buffer.from([0, 0, 0, card.serial])
                 break
-            case 0xf7: {
+            case 0xf7:
                 if (!card.metadata) return [0x6d, 0]
                 if (c[3] === 0x80) return [6, 2, 3, card.tries, 144, 0]
-                const k = c[3] === 0x95 ? card.slotKey : slots.get(c[3] === 0x9a ? 5 : c[3] - 0x75)
-                assert(k)
-                data = Buffer.concat([Buffer.from([1, 1, k.algorithm, 2, 2, ...card.policy, 3, 1, 1]), tlv(4, k.material)])
-                if (card.malformed) data = Buffer.from([2, 2, 2])
+                assert(slots.has(c[3] === 0x9a ? 5 : c[3] - 0x75))
+                data = Buffer.from(card.malformed ? [2, 2, 2] : [2, 2, ...card.policy])
                 break
-            }
             case 0xf9:
                 if (!card.attestation) return [0x6d, 0]
                 assert.equal(c[2], 0x95)
@@ -111,7 +106,6 @@ export function simulateCard() {
             }
             case 0xc0: data = rest; break
             case 0x20:
-                if (!card.selected) return [0x6d, 0]
                 if (c.length === 5) return card.verified ? [144, 0] : [99, 192 + card.tries]
                 card.attempts++
                 if (c.subarray(5).toString("hex") !== card.validPin) {
@@ -160,7 +154,7 @@ export async function connectReader(fixture: Page) {
     const simulation = simulateCard()
     const { card, transmit } = simulation
     await fixture.exposeFunction("transmit", transmit)
-    await fixture.exposeFunction("readerName", () => card.disconnected ? [] : [card.readerName])
+    await fixture.exposeFunction("readerName", () => card.disconnected ? [] : ["YubiKey"])
     await fixture.exposeFunction("operation", (op: string, value: number) => {
         switch (op) {
             case "SCardConnect":

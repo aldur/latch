@@ -11,9 +11,6 @@ importers:
       '@eslint/js':
         specifier: 10.0.1
         version: 10.0.1(eslint@10.17.0)
-      '@peculiar/asn1-rsa':
-        specifier: 3.2.0
-        version: 3.2.0(@peculiar/asn1-schema@3.2.0(asn1js@4.1.0))(asn1js@4.1.0)
       '@peculiar/asn1-schema':
         specifier: 3.2.0
         version: 3.2.0(asn1js@4.1.0)
@@ -295,12 +292,6 @@ packages:
 
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
-
-  '@peculiar/asn1-rsa@3.2.0':
-    resolution: {integrity: sha512-U0hnGdkXfhcKAxpgO1cvDSrka4HR/937xHBzj9gUvhgP3SP3G/M8pcC4W2s9D/qppX3oaSovmYZvoiTCuRCKsQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    peerDependencies:
-      '@peculiar/asn1-schema': ^3.2.0
 
   '@peculiar/asn1-schema@3.2.0':
     resolution: {integrity: sha512-a4mdZ/e2z6+0f7BzIVIgfT9gCkUGoE7XlJp1FZpBQaq2127Sp7VEeZ6KX8tbVc2MgnGXQh/y48ws0Uyrsw9JvA==}
@@ -1223,13 +1214,6 @@ snapshots:
   '@keyv/serialize@1.1.1': {}
 
   '@oxc-project/types@0.163.0': {}
-
-  '@peculiar/asn1-rsa@3.2.0(@peculiar/asn1-schema@3.2.0(asn1js@4.1.0))(asn1js@4.1.0)':
-    dependencies:
-      '@peculiar/asn1-schema': 3.2.0(asn1js@4.1.0)
-      '@peculiar/asn1-x509': 3.2.0(@peculiar/asn1-schema@3.2.0(asn1js@4.1.0))(asn1js@4.1.0)
-    transitivePeerDependencies:
-      - asn1js
 
   '@peculiar/asn1-schema@3.2.0(asn1js@4.1.0)':
     dependencies:

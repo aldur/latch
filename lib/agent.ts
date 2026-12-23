@@ -130,7 +130,7 @@ async function run(command: Command, signal: AbortSignal, client?: Client) {
         if (closing) await closing
         if (await chrome.idle.queryState(60) === "locked") op.abort(Error("Screen locked."))
         cancelled.throwIfAborted()
-        const saved = await chrome.storage.local.get()
+        const saved: Record<string, unknown> = command === "discover" ? {} : await chrome.storage.local.get()
         cancelled.throwIfAborted()
         const result = await invoke(command, Object.keys(saved).filter(id => saved[id] === true), dispatch)
         cancelled.throwIfAborted()
