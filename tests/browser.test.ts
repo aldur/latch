@@ -99,7 +99,7 @@ test("a missing certificate fails signing without resetting a verified card", as
 })
 
 test("retry in the same prompt, verify P-384 signatures and reject invalid signatures", async () => {
-    const { card, selected, challenge, objects, signed, prompt, client, agent, state } = await launch()
+    const { card, selected, slots, challenge, objects, signed, prompt, client, agent, state, worker } = await launch()
     objects.clear()
     const result = await prompt("123456", undefined, "654321")
     assert.equal(card.attempts, 2)
@@ -112,8 +112,11 @@ test("retry in the same prompt, verify P-384 signatures and reject invalid signa
     const raw = [r, s].map(n => n.toString("hex").padStart(96, "0").slice(-96)).join("")
     assert(verify("sha384", challenge, { key: selected.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(raw, "hex")))
     assert.deepEqual(signed, [0x95])
-    card.signer = key().privateKey
+    slots.set(0x20, { ...selected, privateKey: key().privateKey })
     assert.deepEqual(await request(client, agent, state.packet), [5])
+    assert.equal((await lastNotice(worker)).message, "Invalid card signature.")
+    slots.set(0x20, selected)
+    assert.equal((await request(client, agent, state.packet))[0], 14)
 })
 
 test.each([true, false])("PIN Once reuses card verification across tabs with metadata=%s", async metadata => {
@@ -203,12 +206,49 @@ test("verification loss and failed transactions require a new PIN", async () => 
     await expectLocked()
 })
 
+test("multiple readers require exactly one YubiKey", async () => {
+    const { card, popup, setup } = await launch(false)
+    for (const readers of [["Built-in", "USB"], ["YubiKey A", "YubiKey B"]]) {
+        card.readers = readers
+        const page = await popup()
+        await page.getByText("Connect one YubiKey.").waitFor()
+        await page.close()
+        assert.equal(card.connects, 0)
+    }
+    card.readers = ["Built-in", "Yubico YubiKey CCID"]
+    await setup()
+    assert.equal(card.connectedTo, "Yubico YubiKey CCID")
+})
+
+test("SSH waits for a toolbar scan", async () => {
+    const { setup, worker, client, agent } = await launch()
+    await worker.evaluate(() => {
+        const started = Promise.withResolvers<undefined>()
+        Object.assign(globalThis, { scanning: started.promise })
+        const query = chrome.idle.queryState.bind(chrome.idle)
+        chrome.idle.queryState = () => {
+            chrome.idle.queryState = query
+            started.resolve(undefined)
+            return new Promise<"active">(resolve => {
+                chrome.runtime.onConnectExternal.addListener(port => {
+                    port.onMessage.addListener(() => { resolve("active") })
+                })
+            })
+        }
+    })
+    const scanning = setup()
+    await worker.evaluate(() => (globalThis as typeof globalThis & { scanning: Promise<undefined> }).scanning)
+    const keys = await request(client, agent, [11])
+    await scanning
+    assert.deepEqual(keys.slice(0, 5), [12, 0, 0, 0, 2])
+})
+
 test("a missing reader or failed metadata read ends the session", async () => {
     const { card, client, agent, state, fixture, unlock, expectLocked } = await launch()
     await unlock()
-    card.disconnected = true
+    card.readers = []
     assert.deepEqual(await request(client, agent, [11]), [5])
-    card.disconnected = false
+    card.readers = ["YubiKey"]
     await expectLocked()
     await unlock()
     await fixture.evaluate(() => { sessionStorage.setItem("failMetadata", "1") })
@@ -238,6 +278,22 @@ test("screen lock resets the card and restart preserves selections", async () =>
     await expectLocked()
 })
 
+test("a failed PIN window leaves an error notification and permits retry", async () => {
+    const { card, state, client, agent, worker, unlock } = await launch()
+    await worker.evaluate(() => {
+        const create = chrome.windows.create.bind(chrome.windows)
+        chrome.windows.create = () => {
+            chrome.windows.create = create
+            return Promise.reject(Error("Cannot open PIN window."))
+        }
+    })
+    assert.deepEqual(await request(client, agent, state.packet), [5])
+    assert.equal(card.attempts, 0)
+    assert.equal((await lastNotice(worker)).message, "Cannot open PIN window.")
+    await expect.poll(() => worker.evaluate(async () => Object.keys(await chrome.notifications.getAll()))).toEqual(["error"])
+    await unlock()
+})
+
 test("a pending PIN prompt keeps focus control and rejects overlapping requests", async () => {
     const { card, state, ctx, client, agent, worker } = await launch()
     const opened = ctx.waitForEvent("page")
@@ -261,7 +317,7 @@ test("a pending PIN prompt keeps focus control and rejects overlapping requests"
     assert.equal((await request(client, agent, [11]))[0], 12)
 })
 
-test("clock rollback cannot extend a pending PIN prompt", async () => {
+test("a PIN prompt expires despite clock rollback and a failed reset", async () => {
     const { card, state, ctx, client, agent, worker } = await launch()
     const rollback = async (ms: number) => {
         await worker.evaluate(ms => {
@@ -277,6 +333,7 @@ test("clock rollback cannot extend a pending PIN prompt", async () => {
     await page.bringToFront()
     await page.fill("#pin", "654321")
     const prior = card.attempts
+    card.failReset = true
     await rollback(45_000)
     await page.click("button:last-child")
     assert.deepEqual(await expired, [5])
@@ -302,39 +359,37 @@ test("malformed card replies fail before verification", async () => {
 })
 
 test("RSA requires SHA-2 and replacement keys require selection", async () => {
-    const { card, selected, slots, challenge, state, ctx, client, agent, setup, prompt, select, signRequest } = await launch()
+    const { card, selected, slots, challenge, state, popup, client, agent, setup, prompt, select, signRequest } = await launch()
     card.policy = [3, 2]
-    card.slotKey = rsaKey(selected.certificate)
-    slots.set(0x20, card.slotKey)
+    const rsa = rsaKey(selected.certificate)
+    slots.set(0x20, rsa)
     let settings = await setup()
     assert.equal(await settings.getByRole("checkbox", { name: "PIV 95" }).isChecked(), false)
-    assert.deepEqual(await request(client, agent, signRequest(card.slotKey.blob, 2)), [5])
+    assert.deepEqual(await request(client, agent, signRequest(rsa.blob, 2)), [5])
     await select(settings, "95", true)
     await settings.close()
-    assert.deepEqual(await request(client, agent, signRequest(card.slotKey.blob)), [5])
+    assert.deepEqual(await request(client, agent, signRequest(rsa.blob)), [5])
     for (const flags of [2, 4]) {
         card.rsaHash = flags === 2 ? "sha256" : "sha512"
-        state.packet = signRequest(card.slotKey.blob, flags)
+        state.packet = signRequest(rsa.blob, flags)
         const response = await prompt("654321")
         assert.equal(response[0], 14)
         const [name, signature] = read(read(response.subarray(1))[0])
         assert.equal(name.toString(), flags === 2 ? "rsa-sha2-256" : "rsa-sha2-512")
-        assert(verify(card.rsaHash, challenge, card.slotKey.publicKey, read(signature)[0]))
+        assert(verify(card.rsaHash, challenge, rsa.publicKey, read(signature)[0]))
     }
 
-    card.disconnected = true
-    settings = await ctx.newPage()
-    await settings.goto("chrome-extension://" + agent + "/index.html")
-    await settings.getByText("Connect one PIV reader.").waitFor()
+    card.readers = []
+    settings = await popup()
+    await settings.getByText("Connect one YubiKey.").waitFor()
     await forgetAll(settings)
     assert.deepEqual(await settings.evaluate(() => chrome.storage.local.get()), {})
     await settings.close()
     assert.deepEqual(await request(client, agent, [11]), none)
-    card.disconnected = false
+    card.readers = ["YubiKey"]
     assert.deepEqual(await request(client, agent, [11]), none)
     assert.deepEqual(await request(client, agent, state.packet), [5])
     slots.set(0x20, selected)
-    card.slotKey = selected
     assert.deepEqual(await request(client, agent, [11]), none)
     assert.deepEqual(await request(client, agent, signRequest(selected.blob)), [5])
 })
@@ -393,4 +448,47 @@ test("select a duplicate by slot and list it only once", async () => {
     assert.deepEqual(keys.slice(0, 5), [12, 0, 0, 0, 1])
     assert.equal(read(read(Buffer.from(keys.slice(5)))[1])[0].toString(), "PIV 93")
     assert.equal(card.held, false)
+})
+
+test("an OTP followed by Enter does not spend a PIN attempt", async () => {
+    const { card, ctx, client, agent, state } = await launch()
+    const opened = ctx.waitForEvent("page")
+    const response = request(client, agent, state.packet)
+    const page = await opened
+    await page.bringToFront()
+    await page.locator("#pin").pressSequentially("c".repeat(44))
+    await page.keyboard.press("Enter")
+    await page.getByText("Use 6 to 8 PIN bytes.").waitFor()
+    assert.equal(card.tries, 3)
+    await page.close()
+    assert.deepEqual(await response, [5])
+})
+
+test("a failed Wasm start or panic allows the next request", async () => {
+    const { worker, client, agent, setup } = await launch(false)
+    await worker.evaluate(() => {
+        const instantiate = WebAssembly.instantiateStreaming
+        WebAssembly.instantiateStreaming = () => {
+            WebAssembly.instantiateStreaming = instantiate
+            throw Error("Failed to load Wasm.")
+        }
+    })
+    assert.deepEqual(await request(client, agent, [11]), [5])
+    await worker.evaluate(() => {
+        const host = globalThis as typeof globalThis & {
+            Go: { prototype: { run: (instance: WebAssembly.Instance) => Promise<void> } }
+            runAgent: () => void
+        }
+        const { run } = host.Go.prototype
+        host.Go.prototype.run = function (instance) {
+            host.Go.prototype.run = run
+            const running = run.call(this, instance)
+            const invoke = host.runAgent
+            // Omit all arguments to trigger a panic in the Go callback.
+            host.runAgent = () => { invoke() }
+            return running
+        }
+    })
+    assert.deepEqual(await request(client, agent, [11]), [5])
+    await setup()
 })

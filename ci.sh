@@ -13,6 +13,11 @@ pnpm install --frozen-lockfile --ignore-scripts
 
 if [[ ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]; then
     pnpm audit
+    latest=$(curl -fsSL https://proxy.golang.org/filippo.io/yubikey-agent/@latest | jq -er .Version)
+    if [[ $latest != "v$GSC_AGENT_VERSION" ]]; then
+        echo "Review yubikey-agent $latest and update wasm/default.nix." >&2
+        exit 1
+    fi
     repo=$(jq -er .connector.repo package.json)
     pinned=$(jq -er .connector.version package.json)
     latest=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")

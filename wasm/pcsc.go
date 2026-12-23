@@ -32,15 +32,11 @@ func newSCContext() (*scContext, error) {
 	return &scContext{v}, err
 }
 func (c *scContext) ListReaders() ([]string, error) {
-	readers, err := BrowserCall("readers", c.Value)
+	reader, err := BrowserCall("reader", c.Value)
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for i := 0; i < readers.Length(); i++ {
-		names = append(names, readers.Index(i).String())
-	}
-	return names, nil
+	return []string{reader.String()}, nil
 }
 func (c *scContext) Connect(name string, mode ShareMode) (*scHandle, error) {
 	if mode != Shared {

@@ -72,7 +72,7 @@ export async function launch(preselect = true) {
         assert(source.includes(from))
         writeFileSync(path, source.replaceAll(from, id(to)))
     }
-    redirect("connector.js", "khpfeaanjngmcnplbdlpegiifgpfgdco", reader)
+    redirect("google-smart-card-client.js", "khpfeaanjngmcnplbdlpegiifgpfgdco", reader)
     redirect("manifest.json", "iodihamcpbpeioajjeobimgagajmlibd", peer)
     const script = join(app, "worker.js")
     writeFileSync(script, `
@@ -128,7 +128,7 @@ export async function launch(preselect = true) {
             change?.()
             await submit(action)
             if (retry) {
-                await page.getByText("Incorrect PIN.", { exact: false }).waitFor()
+                await page.getByText("The last PIN was incorrect.", { exact: true }).waitFor()
                 assert.equal(await page.locator("#attempts").textContent(), "Attempts left: " + String(card.tries))
                 assert.equal(await page.locator("#pin").inputValue(), "")
                 assert.equal(card.held, false)
@@ -151,7 +151,7 @@ export async function launch(preselect = true) {
         assert.equal(card.attempts, before)
     }
     return {
-        ...readerFixture, state, ctx, client, agent, worker, fixture, setup, prompt, select,
+        ...readerFixture, state, ctx, client, agent, worker, fixture, popup, setup, prompt, select,
         signRequest, unlock, expectLocked,
     }
 }

@@ -9,6 +9,7 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          agent = import ./wasm { inherit pkgs; };
           connector = (pkgs.lib.importJSON ./package.json).connector;
           inherit (connector) repo version;
         in
@@ -22,7 +23,8 @@
               zip
               unzip
             ];
-            GSC_AGENT = import ./wasm { inherit pkgs; };
+            GSC_AGENT = agent;
+            GSC_AGENT_VERSION = agent.version;
             GSC_CLIENT = pkgs.fetchurl {
               url = "https://github.com/${repo}/releases/download/${version}/google-smart-card-client-library.js";
               sha256 = connector.clientSha256;

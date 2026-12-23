@@ -1,9 +1,10 @@
-import * as agent from "../lib/agent.js"
+import * as agent from "./agent.js"
 
-importScripts("connector.js", "wasm_exec.js")
+importScripts("google-smart-card-client.js", "wasm_exec.js")
 
 const page = chrome.runtime.getURL("index.html")
 const notice = "signature"
+const pinTimeout = 45_000
 
 function reason(error: unknown) {
     return error instanceof Error ? error.message : "The request failed."
@@ -44,42 +45,46 @@ chrome.runtime.onConnect.addListener(port => {
     } else port.disconnect()
 })
 
-async function relay(packet: Uint8Array, sender: chrome.runtime.MessageSender, connection: AbortController) {
-    const client = sender.id ? "Secure Shell" : "Terminal"
-    const ui: { view?: chrome.runtime.Port, url?: string, window?: number, notifying?: boolean, error?: string } = {}
-    function notify(label: agent.Label, action: string, id = notice) {
-        if (id === notice) ui.notifying = true
-        void chrome.notifications.create(id, {
-            type: "basic", title: client + " · " + action, iconUrl: "icon.png",
-            message: "PIV " + label.slot + " · " + label.fingerprint, requireInteraction: id === notice,
-        }).catch(() => undefined)
-    }
+function notify(client: string, message: string, label?: agent.Label, id = notice) {
+    void chrome.notifications.create(id, {
+        type: "basic", iconUrl: "icon.png", requireInteraction: id === notice,
+        title: label ? client + " · " + message : client + " · Signing failed",
+        message: label ? "PIV " + label.slot + " · " + label.fingerprint : message,
+    }).catch(() => undefined)
+}
+
+function pinWindow(client: string, connection: AbortController) {
+    let view: chrome.runtime.Port | undefined
+    let url: string | undefined
+    let windowId: number | undefined
     function focus(id: string) {
-        if (id === notice && ui.window !== undefined) {
-            void chrome.windows.update(ui.window, { focused: true }).catch(() => undefined)
+        if (id === notice && windowId !== undefined) {
+            void chrome.windows.update(windowId, { focused: true }).catch(() => undefined)
         }
     }
-    async function prompt(label: agent.Label, attempts: number, wrong: boolean) {
+    async function prompt(label: agent.Label, attempts: number, wrong: boolean, signal: AbortSignal) {
         const answer = Promise.withResolvers<string>()
+        const wall = Date.now() + pinTimeout
+        const elapsed = performance.now() + pinTimeout
         function ask(port: chrome.runtime.Port) {
             function submit(pin: unknown) {
                 port.onMessage.removeListener(submit)
                 void chrome.notifications.clear(notice)
-                if (typeof pin === "string" && pin.length >= 6 && pin.length <= 8) answer.resolve(pin)
+                if (typeof pin === "string") answer.resolve(pin)
                 else answer.reject(Error("Invalid PIN."))
             }
             port.onMessage.addListener(submit)
             port.postMessage({ label, client, attempts, wrong })
         }
-        if (ui.view) ask(ui.view)
+        if (view) ask(view)
         else {
-            const url = ui.url = page + "#" + crypto.randomUUID()
+            url = page + "#" + crypto.randomUUID()
             popup = {
                 url,
                 attach(port) {
-                    ui.view = port
+                    view = port
                     port.onDisconnect.addListener(() => {
-                        ui.view = undefined
+                        view = undefined
                         connection.abort()
                     })
                     ask(port)
@@ -87,32 +92,57 @@ async function relay(packet: Uint8Array, sender: chrome.runtime.MessageSender, c
             }
             chrome.notifications.onClicked.addListener(focus)
             void chrome.windows.create({ url, type: "popup", width: 440, height: 480, focused: true })
-                .then(win => { ui.window = win?.id }, answer.reject)
+                .then(win => { windowId = win?.id }, answer.reject)
         }
-        notify(label, "Click to enter your PIN")
-        return answer.promise
+        notify(client, "Click to enter your PIN", label)
+        const abort = () => { answer.reject(signal.reason) }
+        signal.addEventListener("abort", abort, { once: true })
+        const timeout = setTimeout(() => { answer.reject(Error("Request expired.")) }, pinTimeout)
+        try {
+            const pin = await answer.promise
+            signal.throwIfAborted()
+            if (Date.now() >= wall || performance.now() >= elapsed) throw Error("Request expired.")
+            return pin
+        } finally {
+            clearTimeout(timeout)
+            signal.removeEventListener("abort", abort)
+        }
     }
+    function close(error?: string) {
+        if (error) view?.postMessage({ error })
+        if (popup?.url === url) popup = undefined
+        if (url) chrome.notifications.onClicked.removeListener(focus)
+        view?.disconnect()
+    }
+    return {
+        prompt, close,
+        get opened() { return !!url },
+        get connected() { return !!view },
+    }
+}
+
+async function relay(packet: Uint8Array, sender: chrome.runtime.MessageSender, connection: AbortController) {
+    const client = sender.id ? "Secure Shell" : "Terminal"
+    const pin = pinWindow(client, connection)
+    const status: { touching?: boolean, failure?: string } = {}
     try {
         return await agent.request(packet, {
-            prompt,
-            notify(label, message) {
-                if (message.startsWith("Waiting for ")) notify(label, message)
-                else {
-                    ui.error = message
-                    notify(label, message, "error")
-                }
+            prompt: pin.prompt,
+            notify(label, message, touch) {
+                if (touch) status.touching = true
+                else status.failure = message
+                notify(client, message, label, touch ? notice : "error")
             },
         }, connection.signal)
     } catch (error) {
-        if (!connection.signal.aborted && !(error instanceof DOMException && error.name === "AbortError")) {
-            ui.view?.postMessage({ error: ui.error ?? reason(error) })
+        if (!connection.signal.aborted && !(error instanceof DOMException && error.name === "AbortError") && !status.failure) {
+            status.failure = reason(error)
+            if (!pin.connected && packet[0] === 13) notify(client, status.failure, undefined, "error")
         }
         return Uint8Array.of(5)
     } finally {
-        if (popup?.url === ui.url) popup = undefined
-        if (ui.url) chrome.notifications.onClicked.removeListener(focus)
-        ui.view?.disconnect()
-        if (ui.notifying) void chrome.notifications.clear(notice)
+        pin.close(status.failure)
+        if (pin.opened || status.touching) void chrome.notifications.clear(notice)
     }
 }
 

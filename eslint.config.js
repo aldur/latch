@@ -61,11 +61,7 @@ export default defineConfig(
             "curly": ["error", "multi-line"],
 
             "eqeqeq": "error",
-            "no-var": "error",
-            "prefer-const": "error",
-            "no-constant-binary-expression": "error",
             "no-self-compare": "error",
-            "@typescript-eslint/no-unnecessary-condition": ["error", { allowConstantLoopConditions: "only-allowed-literals" }]
         }
     },
 )

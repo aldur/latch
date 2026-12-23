@@ -12,3 +12,6 @@
 +		}
 @@ -590,0 +594 @@
 +	current.key = k
+@@ -795 +800 @@
+-			a.showNotification(waiting)
++			current.notify(waiting, true)

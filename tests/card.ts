@@ -67,13 +67,18 @@ function simulateCard() {
     const signed: number[] = []
     const objects = new Set<number>()
     const card = {
-        signer: selected.privateKey, slotKey: selected, resets: 0, attempts: 0,
-        validPin: "363534333231ffff", tries: 3, serial: 1,
+        resets: 0, attempts: 0, validPin: "363534333231ffff", tries: 3, serial: 1,
         policy: [2, 2], metadata: true, attestation: true, rsaHash: "",
-        malformed: false, disconnected: false, verified: false, held: false, connects: 0,
+        malformed: false, verified: false, held: false, connects: 0,
+        readers: ["YubiKey"], connectedTo: "",
         removed: false, failReset: false, failEnd: false,
         waiting: undefined as PromiseWithResolvers<undefined> | undefined,
         touch: undefined as PromiseWithResolvers<undefined> | undefined,
+    }
+    function slot(id: number) {
+        const pair = slots.get(id === 0x9a ? 5 : id - 0x75)
+        assert(pair)
+        return pair
     }
     let rest = Buffer.alloc(0)
     let chain = Buffer.alloc(0)
@@ -89,13 +94,13 @@ function simulateCard() {
             case 0xf7:
                 if (!card.metadata) return [0x6d, 0]
                 if (c[3] === 0x80) return [6, 2, 3, card.tries, 144, 0]
-                assert(slots.has(c[3] === 0x9a ? 5 : c[3] - 0x75))
+                slot(c[3])
                 data = Buffer.from(card.malformed ? [2, 2, 2] : [2, 2, ...card.policy])
                 break
             case 0xf9:
                 if (!card.attestation) return [0x6d, 0]
                 assert.equal(c[2], 0x95)
-                data = card.malformed ? Buffer.from([0x30, 0x82, 1]) : attest(card.slotKey, card.policy)
+                data = card.malformed ? Buffer.from([0x30, 0x82, 1]) : attest(slot(c[2]), card.policy)
                 break
             case 0xcb: {
                 objects.add(c[9])
@@ -122,13 +127,14 @@ function simulateCard() {
                     chain = c.subarray(5)
                     break
                 }
+                const { privateKey } = slot(c[3])
                 if (c[2] === 7) {
                     const encoded = Buffer.concat([chain, c.subarray(5, 5 + c[4])])
                     chain = Buffer.alloc(0)
                     assert.equal(encoded.length, 266)
                     const digest = createHash(card.rsaHash).update(challenge).digest()
                     assert.deepEqual(encoded.subarray(-digest.length), digest)
-                    data = tlv(0x7c, tlv(0x82, sign(card.rsaHash, challenge, card.slotKey.privateKey)))
+                    data = tlv(0x7c, tlv(0x82, sign(card.rsaHash, challenge, privateKey)))
                     break
                 }
                 if (card.waiting && card.touch) {
@@ -138,7 +144,7 @@ function simulateCard() {
                 signed.push(c[3])
                 assert.equal(c[2], 0x14)
                 assert.deepEqual(c.subarray(11, 59), createHash("sha384").update(challenge).digest())
-                const signature = sign("sha384", challenge, card.signer)
+                const signature = sign("sha384", challenge, privateKey)
                 data = tlv(0x7c, tlv(0x82, signature))
                 break
             }
@@ -154,16 +160,17 @@ export async function connectReader(fixture: Page) {
     const simulation = simulateCard()
     const { card, transmit } = simulation
     await fixture.exposeFunction("transmit", transmit)
-    await fixture.exposeFunction("readerName", () => card.disconnected ? [] : ["YubiKey"])
-    await fixture.exposeFunction("operation", (op: string, value: number) => {
+    await fixture.exposeFunction("readers", () => card.readers)
+    await fixture.exposeFunction("operation", (op: string, value: number, reader: string) => {
         switch (op) {
             case "SCardConnect":
                 assert.equal(value, 2)
+                card.connectedTo = reader
                 card.connects++
                 break
             case "SCardBeginTransaction":
                 if (card.removed) {
-                    card.removed = card.verified = false
+                    card.verified = false
                     return false
                 }
                 assert.equal(card.held, false)
@@ -176,6 +183,10 @@ export async function connectReader(fixture: Page) {
                 break
             case "SCardDisconnect":
                 card.held = false
+                if (card.removed) {
+                    card.removed = false
+                    return false
+                }
                 if (value === 1) {
                     if (card.failReset) return false
                     card.verified = false
@@ -190,8 +201,8 @@ export async function connectReader(fixture: Page) {
         interface Call { type: string, data: { request_id: number, payload: { function_name: string, arguments: [number, number, number[]] } } }
         const card = window as Window & typeof globalThis & {
             transmit: (c: number[]) => Promise<number[]>
-            operation: (op: string, value: number) => Promise<boolean>
-            readerName: () => Promise<string[]>
+            operation: (op: string, value: number, reader: string) => Promise<boolean>
+            readers: () => Promise<string[]>
         }
         chrome.runtime.onConnectExternal.addListener(port => {
             port.onMessage.addListener(({ type, data }: Call) => {
@@ -201,7 +212,7 @@ export async function connectReader(fixture: Page) {
                 }
                 const { function_name: name, arguments: args } = data.payload
                 const value = name === "SCardConnect" ? Number(args[2]) : args[1]
-                const ok = card.operation(name, value)
+                const ok = card.operation(name, value, String(args[1]))
                 if (data.payload.function_name === "SCardTransmit" && data.payload.arguments[2][1] === 0xf7 &&
                     sessionStorage.getItem("failMetadata")) {
                     port.postMessage({ type: "pcsc_lite_function_call::response",
@@ -211,7 +222,7 @@ export async function connectReader(fixture: Page) {
                 const calls: Record<string, () => unknown[] | Promise<unknown[]>> = {
                     SCardEstablishContext: () => [1],
                     SCardIsValidContext: () => [],
-                    SCardListReaders: async () => [await card.readerName()],
+                    SCardListReaders: async () => [await card.readers()],
                     SCardConnect: () => [2, 2],
                     SCardTransmit: async () => [{}, await card.transmit(data.payload.arguments[2])],
                     SCardBeginTransaction: () => [],

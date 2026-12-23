@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"io"
 	"log"
+	"maps"
+	"slices"
 	"strings"
 	"syscall/js"
 
@@ -18,8 +20,7 @@ type request struct {
 	*Agent
 	dispatch js.Value
 	discover bool
-	selected map[string]bool
-	target   string
+	selected map[string][]string
 	key      *cardKey
 	failure  string
 }
@@ -28,22 +29,10 @@ type request struct {
 var current *request
 
 func (b *request) include(slot piv.Slot) bool {
-	if b.discover {
-		return true
-	}
 	if b.key != nil {
 		return b.key.slot == slot
 	}
-	prefix := slot.String() + "/"
-	if b.target != "" {
-		return b.selected[prefix+b.target]
-	}
-	for id := range b.selected {
-		if strings.HasPrefix(id, prefix) {
-			return true
-		}
-	}
-	return false
+	return b.discover || len(b.selected[slot.String()]) > 0
 }
 
 func label(k *cardKey, serial uint32) map[string]any {
@@ -69,7 +58,7 @@ func (b *request) List() ([]*agent.Key, error) {
 	var out []*agent.Key
 	for _, k := range keys {
 		fp := ssh.FingerprintSHA256(k.public)
-		if seen[fp] || !b.selected[k.slot.String()+"/"+fp] {
+		if seen[fp] || !slices.Contains(b.selected[k.slot.String()], fp) {
 			continue
 		}
 		seen[fp] = true
@@ -86,23 +75,24 @@ func (b *request) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Sign
 	} else if flags != 0 {
 		return nil, errNoMatch
 	}
-	b.target = ssh.FingerprintSHA256(key)
-	for id := range b.selected {
-		if !strings.HasSuffix(id, "/"+b.target) {
-			continue
-		}
-		sig, err := b.Agent.SignWithFlags(key, data, flags)
-		if err != nil {
-			b.failure = "Unable to sign. Check the card and slot."
-			return nil, err
-		}
-		if err := key.Verify(data, sig); err != nil {
-			b.failure = "Invalid card signature."
-			return nil, err
-		}
-		return sig, nil
+	target := ssh.FingerprintSHA256(key)
+	maps.DeleteFunc(b.selected, func(_ string, fingerprints []string) bool {
+		return !slices.Contains(fingerprints, target)
+	})
+	if len(b.selected) == 0 {
+		return nil, errNoMatch
 	}
-	return nil, errNoMatch
+	sig, err := b.Agent.SignWithFlags(key, data, flags)
+	if err != nil {
+		b.failure = "Unable to sign. Check the card and slot."
+		return nil, err
+	}
+	// Upstream matched the exact key blob and parsed composite keys.
+	if err := b.key.public.Verify(data, sig); err != nil {
+		b.failure = "Invalid card signature."
+		return nil, err
+	}
+	return sig, nil
 }
 
 func (b *request) handle(req, ids, done js.Value) {
@@ -128,9 +118,12 @@ func (b *request) handle(req, ids, done js.Value) {
 		}
 		return
 	}
-	b.selected = make(map[string]bool, ids.Length())
+	b.selected = make(map[string][]string)
 	for i := 0; i < ids.Length(); i++ {
-		b.selected[ids.Index(i).String()] = true
+		slot, fp, ok := strings.Cut(ids.Index(i).String(), "/")
+		if ok {
+			b.selected[slot] = append(b.selected[slot], fp)
+		}
 	}
 	in := make([]byte, 4+req.Length())
 	binary.BigEndian.PutUint32(in, uint32(req.Length()))
@@ -157,17 +150,19 @@ func getPIN(serial uint32, tries int, wrong bool) (string, error) {
 	return pin.String(), nil
 }
 
+func (b *request) notify(message string, touch bool) {
+	if b != nil && b.key != nil {
+		b.dispatch.Invoke("notify", []any{label(b.key, 0), message, touch})
+	}
+}
+
 func main() {
 	log.SetOutput(io.Discard)
 	a := &Agent{}
 	piv.Dispatch = func(name string, args []any, done js.Func) {
 		current.dispatch.Invoke(name, args, done)
 	}
-	a.notify = func(message string) {
-		if current != nil && current.key != nil {
-			current.dispatch.Invoke("notify", []any{label(current.key, 0), message})
-		}
-	}
+	a.notify = func(message string) { current.notify(message, false) }
 	js.Global().Set("runAgent", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		b := &request{Agent: a, dispatch: args[2]}
 		go b.handle(args[0], args[1], args[3])

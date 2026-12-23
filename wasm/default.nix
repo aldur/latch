@@ -21,12 +21,14 @@ pkgs.stdenvNoCC.mkDerivation {
   inherit version src;
   nativeBuildInputs = [
     pkgs.go
+    pkgs.nodejs_24
     pkgs.binaryen
   ];
   patches = [ ./agent.patch ];
   postPatch = ''
-    rm prompt_pinentry.go
+    rm prompt_pinentry{,_test}.go
     cp ${./agent.go} browser_js.go
+    cp ${./agent_test.go} browser_js_test.go
     cp ${./pcsc.go} internal/piv/pcsc_js.go
     ln -s ${goModules} vendor
   '';
@@ -34,6 +36,7 @@ pkgs.stdenvNoCC.mkDerivation {
     export GOCACHE="$TMPDIR/cache" GOPATH="$TMPDIR/go" GOTOOLCHAIN=local
     export GOOS=js GOARCH=wasm CGO_ENABLED=0
     go vet -mod=vendor . ./internal/piv
+    go test -mod=vendor -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -run '^TestBrowserHybrid$' .
     go build -mod=vendor -trimpath \
       -buildvcs=false -ldflags="-s -w" -o agent.wasm .
     BINARYEN_CORES="$NIX_BUILD_CORES" wasm-opt -Oz \

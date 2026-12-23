@@ -12,6 +12,7 @@ it to SSH. The private key stays on the YubiKey.
 
 You need ChromeOS 140 or later, [Smart Card Connector][gsc] and one
 YubiKey with a [supported PIV key and certificate](#key-selection).
+If Connector lists multiple readers, exactly one name must contain `YubiKey`.
 The server must already accept the matching SSH public key.
 
 1. [Build or verify the ZIP](#build-or-verify-the-zip). Extract it outside
@@ -89,7 +90,7 @@ Actions build. Verify the inner ZIP with the GitHub CLI. Substitute the
 repository and tag you trust. Stop if verification fails.
 
 ```sh
-gh attestation verify gsc-384.zip -R OWNER/REPO --source-ref refs/tags/v0.1.0 \\
+gh attestation verify gsc-384.zip -R OWNER/REPO --source-ref refs/tags/v0.1.0 \
   --signer-workflow OWNER/REPO/.github/workflows/extension.yml
 ```
 
@@ -106,7 +107,7 @@ The agent is a command with an internal PIV package. We compile the
 [Connector adapter](wasm/pcsc.go) inside that module.
 
 [The patch](wasm/agent.patch) adapts the desktop entry point for Wasm,
-filters selected slots and identifies the key for prompts and notifications.
+filters slots, identifies the selected key and marks touch notifications.
 Upstream handles PIN policy, retries, touch reminders and card transactions.
 
 [ya]: https://github.com/FiloSottile/yubikey-agent/tree/v0.2.0

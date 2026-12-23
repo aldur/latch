@@ -1,4 +1,4 @@
-import type { Label } from "../lib/agent.js"
+import type { Label } from "./agent.js"
 
 function element(selector: string) {
     const node = document.querySelector<HTMLElement>(selector)
@@ -69,7 +69,7 @@ port.onMessage.addListener((message: State) => {
         element("#approval ul").replaceChildren()
         showKey(message.label)
         element("#attempts").textContent = message.attempts < 0 ? "" : "Attempts left: " + String(message.attempts)
-        statusLine.textContent = message.wrong ? "Incorrect PIN. Try again." : ""
+        statusLine.textContent = message.wrong ? "The last PIN was incorrect." : ""
         form.hidden = false
         input.focus()
     }
@@ -92,6 +92,7 @@ form.onsubmit = event => {
     if (!event.isTrusted || document.hidden || !document.hasFocus() || form.hidden) return
     const length = new TextEncoder().encode(input.value).length
     if (length < 6 || length > 8) {
+        input.value = ""
         statusLine.textContent = "Use 6 to 8 PIN bytes."
         return
     }
