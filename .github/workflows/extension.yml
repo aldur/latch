@@ -44,11 +44,23 @@ jobs:
           path: ${{ steps.build.outputs.artifact }}.zip
           if-no-files-found: error
 
+      - if: github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.build.outputs.artifact }}-store
+          path: ${{ steps.build.outputs.artifact }}-store.zip
+          if-no-files-found: error
+
       # Keep the v3 API out of GitHub's job preparation.
       - if: github.server_url != 'https://github.com'
         uses: ./.github/actions/upload-v3 # zizmor: ignore[self-repository] -- This runner cannot resolve $/ paths.
         with:
           artifact: ${{ steps.build.outputs.artifact }}
+
+      - if: github.server_url != 'https://github.com'
+        uses: ./.github/actions/upload-v3 # zizmor: ignore[self-repository] -- This runner cannot resolve $/ paths.
+        with:
+          artifact: ${{ steps.build.outputs.artifact }}-store
 
   attest:
     name: Attest the extension

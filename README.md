@@ -98,6 +98,17 @@ gh attestation verify latch-v0.1.0-abcdef123456-42.zip -R OWNER/REPO \
 **Update manually.** Build or verify the new ZIP. Replace the contents
 of the same folder and select **Reload** in `chrome://extensions`.
 
+## Chrome Web Store
+
+The same CI command runs [store.sh](store.sh) to make `latch-store.zip`.
+In CI, download the artifact with the `-store` suffix. Extract the packet
+and follow `submission.md`. Upload only the enclosed `latch.zip` to the
+[Developer Dashboard](https://chrome.google.com/webstore/devconsole).
+
+The packet includes the listing, icon, screenshot, test instructions and
+[privacy policy](store/privacy.md). The screenshot shows simulated keys
+and a temporary extension ID. CI does not publish the extension.
+
 ## Implementation
 
 Latch adapts the [ChromiumOS Secure Shell backend][src].

@@ -28,10 +28,11 @@ if [[ ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_d
 fi
 
 pnpm run lint
-pnpm test
+bash store.sh
 
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
     artifact="latch-v${version}-${GITHUB_SHA:0:12}-${GITHUB_RUN_NUMBER}"
     mv latch.zip "$artifact.zip"
+    mv latch-store.zip "$artifact-store.zip"
     echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
 fi
