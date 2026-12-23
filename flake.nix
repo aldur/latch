@@ -20,6 +20,7 @@
               zip
               unzip
             ];
+            GSC_AGENT = import ./wasm { inherit pkgs; };
             CHROMIUM = pkgs.lib.getExe pkgs.ungoogled-chromium;
             FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
           };

@@ -1,0 +1,14 @@
+--- a/main.go
++++ b/main.go
+@@ -42 +42 @@
+-func main() {
++func desktopMain() {
+@@ -94 +94 @@
+-	signal.Notify(c, syscall.SIGHUP)
++	signal.Notify(c, syscall.Signal(1))
+@@ -461,0 +462,3 @@
++		if !current.include(slot) {
++			continue
++		}
+@@ -590,0 +594 @@
++	current.key = k

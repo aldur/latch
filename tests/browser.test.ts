@@ -1,9 +1,15 @@
 import assert from "node:assert/strict"
 import { createHash, verify } from "node:crypto"
-import { test } from "vitest"
-import type { Page } from "playwright-core"
+import { expect, test } from "vitest"
+import type { Page, Worker } from "playwright-core"
 import { launch, none, openPackage, request } from "./browser.js"
 import { key, read, rsaKey } from "./card.js"
+
+function lastNotice(worker: Worker) {
+    return worker.evaluate(() => (globalThis as typeof globalThis & {
+        notice: { title: string, message: string }
+    }).notice)
+}
 
 async function forgetAll(settings: Page) {
     await settings.getByRole("button", { name: "Forget all keys" }).click()
@@ -27,7 +33,8 @@ test("only selected keys are listed and available to authorized clients", async 
     assert.equal(card.resets, 0)
     assert.equal(objects.size, 0)
     const settings = await setup()
-    assert.equal(objects.size, 24)
+    assert.equal(objects.size, 21)
+    assert.equal(card.resets, 0)
     await select(settings, "95", true)
     objects.clear()
     const single = await request(client, agent, [11])
@@ -50,56 +57,52 @@ test("only selected keys are listed and available to authorized clients", async 
     assert.deepEqual(await request(client, agent, [13, 0]), [5])
 })
 
-test("PIN reuse requires the card policy, serial and a matching key", async () => {
-    const { card, selected, state, client, agent, prompt } = await launch()
-    for (const setting of [[2, 1], [2, 3], [3, 2]]) {
-        card.policy = setting
-        assert.deepEqual([...await prompt("close")], [5])
-    }
-    card.policy = [2, 2]
-    card.serial = 0
-    assert.deepEqual([...await prompt("close")], [5])
-    card.serial = 1
-    card.slotKey = key()
-    assert.deepEqual((await request(client, agent, [11])).slice(0, 5), [12, 0, 0, 0, 1])
-    assert.deepEqual(await request(client, agent, state.packet), [5])
-    card.metadata = false
-    assert.deepEqual(await request(client, agent, state.packet), [5])
-    card.slotKey = selected
-    card.attestation = false
-    assert.deepEqual([...await prompt("close")], [5])
-    card.attestation = true
-    card.policy = [2, 3]
-    assert.deepEqual([...await prompt("close")], [5])
-    card.policy = [2, 2]
-})
-
-test("recheck the card after approval before sending a PIN", async () => {
-    const { card, selected, client, prompt } = await launch()
-    card.metadata = false
-    async function changed(change: () => void) {
-        const result = await prompt("654321", "Card or slot changed", true, client, change)
-        assert.deepEqual([...result], [5])
-        assert.equal(card.attempts, 0)
-    }
-    await changed(() => { card.serial++ })
-    await changed(() => { card.policy = [2, 1] })
-    card.policy = [2, 2]
-    card.metadata = true
-    await changed(() => { card.slotKey = key() })
-    card.slotKey = selected
-    await changed(() => { selected.certificate[30] ^= 1 })
-    selected.certificate[30] ^= 1
+test("recheck the selected key after PIN entry before sending the PIN", async () => {
+    const { card, slots, prompt } = await launch()
+    const result = await prompt("654321", "Unable to sign", undefined, () => { slots.set(0x20, key()) })
+    assert.deepEqual([...result], [5])
     assert.equal(card.attempts, 0)
 })
 
-test("verify P-384 signatures and reject wrong PINs and signatures", async () => {
-    const { card, selected, challenge, objects, signed, prompt } = await launch()
-    assert.deepEqual([...await prompt("123456", "Incorrect PIN", true)], [5])
+test("upstream rejects a repeated wrong PIN without a second card attempt", async () => {
+    const { card, signed, prompt, worker } = await launch()
+    assert.deepEqual([...await prompt("123456", "same wrong PIN", "123456")], [5])
+    assert.match((await lastNotice(worker)).title, /same wrong PIN/)
     assert.equal(card.attempts, 1)
+    assert.equal(card.tries, 2)
     assert.equal(signed.length, 0)
+})
+
+test("a blocked PIN reports the upstream error without prompting", async () => {
+    const { card, worker, state, client, agent, ctx } = await launch()
+    card.tries = 0
+    const count = ctx.pages().length
+    assert.deepEqual(await request(client, agent, state.packet), [5])
+    assert.equal(card.attempts, 0)
+    assert.equal(ctx.pages().length, count)
+    assert.match((await lastNotice(worker)).title, /PIN is blocked/)
+    await expect.poll(() => worker.evaluate(() => chrome.notifications.getAll())).toHaveProperty("error")
+})
+
+test("a missing certificate fails signing without resetting a verified card", async () => {
+    const { card, slots, selected, state, client, agent, unlock } = await launch()
+    await unlock()
+    const { resets, connects } = card
+    slots.delete(0x20)
+    assert.deepEqual(await request(client, agent, state.packet), [5])
+    assert.equal(card.resets, resets)
+    assert(card.verified)
+    slots.set(0x20, selected)
+    assert.equal((await request(client, agent, state.packet))[0], 14)
+    assert.equal(card.attempts, 1)
+    assert.equal(card.connects, connects)
+})
+
+test("retry in the same prompt, verify P-384 signatures and reject invalid signatures", async () => {
+    const { card, selected, challenge, objects, signed, prompt, client, agent, state } = await launch()
     objects.clear()
-    const result = await prompt("654321")
+    const result = await prompt("123456", undefined, "654321")
+    assert.equal(card.attempts, 2)
     assert.deepEqual([...objects], [0x20])
     assert.equal(result[0], 14)
     const [algorithm, value] = read(read(result.subarray(1))[0])
@@ -110,59 +113,51 @@ test("verify P-384 signatures and reject wrong PINs and signatures", async () =>
     assert(verify("sha384", challenge, { key: selected.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(raw, "hex")))
     assert.deepEqual(signed, [0x95])
     card.signer = key().privateKey
-    assert.deepEqual([...await prompt("654321", "Invalid PIV signature", true)], [5])
+    assert.deepEqual(await request(client, agent, state.packet), [5])
 })
 
-test("reuse follows the document, reader, certificate and policy", async () => {
-    const { card, selected, state, ctx, client, agent, prompt, enable } = await launch()
-    card.metadata = false
-    await enable()
-    // Each forwarded socket opens a new Chrome port in the same page.
-    assert.equal((await request(client, agent, state.packet))[0], 14)
-    assert.equal(card.attempts, 2)
+test.each([true, false])("PIN Once reuses card verification across tabs with metadata=%s", async metadata => {
+    const { card, state, client, agent, ctx, unlock, expectLocked } = await launch()
+    card.metadata = metadata
+    await unlock()
+    const { connects, resets } = card
     const other = await ctx.newPage()
     await other.goto(client.url())
-    assert.deepEqual([...await prompt("close", undefined, false, other)], [5])
-    await other.close()
-    await client.bringToFront()
-    assert.equal((await request(client, agent, state.packet))[0], 14)
-    card.serial++
-    assert.deepEqual([...await prompt("close")], [5])
-    card.serial--
-    selected.certificate[30] ^= 1
-    assert.deepEqual([...await prompt("close")], [5])
-    selected.certificate[30] ^= 1
-    card.policy = [2, 1]
-    assert.deepEqual([...await prompt("close")], [5])
-    card.policy = [2, 2]
-    card.metadata = true
-    assert.deepEqual([...await prompt("close")], [5])
-    card.tries = 1
-    assert.deepEqual([...await prompt("close")], [5])
-    assert.equal(card.attempts, 3)
-    card.tries = 3
-    await enable()
-    card.readerName = "Another reader"
-    assert.deepEqual([...await prompt("close")], [5])
-    assert.equal(card.attempts, 4)
-    await enable()
-    await client.reload()
-    assert.deepEqual([...await prompt("close")], [5])
+    for (const page of [client, other]) {
+        assert.equal((await request(page, agent, [11]))[0], 12)
+        assert.equal((await request(page, agent, state.packet))[0], 14)
+        assert.equal(card.held, false)
+        assert(card.verified)
+    }
+    assert.equal(card.attempts, 1)
+    assert.equal(card.connects, connects)
+    assert.equal(card.resets, resets)
+    card.removed = true
+    await expectLocked()
+    assert.equal(card.connects, connects + 1)
+    assert.equal(card.verified, false)
 })
 
-test("revocation during touch discards the signature and the PIN", async () => {
-    const { card, selected, state, client, agent, worker, setup, prompt, select, enable, expectForgotten } = await launch()
+test("PIN Always asks for each signature even on a verified card", async () => {
+    const { card, unlock } = await launch()
+    card.policy = [3, 2]
+    card.verified = true
+    await unlock()
+    await unlock()
+    assert.equal(card.attempts, 2)
+})
+
+test("revocation during touch discards the signature and resets the card", async () => {
+    const { card, selected, state, client, agent, worker, setup, prompt, select, unlock, expectLocked } = await launch()
 
     const fingerprint = createHash("sha256").update(selected.blob).digest("base64").replace(/=+$/, "")
     async function revokeDuringTouch(revoke: (settings: Page) => Promise<void>) {
-        await enable()
+        await unlock()
         const settings = await setup()
         card.waiting = Promise.withResolvers<undefined>()
         card.touch = Promise.withResolvers<undefined>()
         const signing = request(client, agent, state.packet)
         await card.waiting.promise
-        const notification = await settings.evaluate(() => chrome.notifications.getAll())
-        assert.deepEqual(Object.keys(notification), ["signature"])
         await revoke(settings)
         card.touch.resolve(undefined)
         assert.deepEqual(await signing, [5])
@@ -171,14 +166,14 @@ test("revocation during touch discards the signature and the PIN", async () => {
         return settings
     }
     let settings = await revokeDuringTouch(async settings => {
-        const notification = await worker.evaluate(() => (globalThis as typeof globalThis & {
-            notice: { title: string, message: string }
-        }).notice)
-        assert.match(notification.title, /Secure Shell/)
+        assert.deepEqual(await settings.evaluate(() => chrome.notifications.getAll()), {})
+        await expect.poll(() => settings.evaluate(() => chrome.notifications.getAll()), { timeout: 10_000 })
+            .toHaveProperty("signature")
+        const notification = await lastNotice(worker)
+        assert.match(notification.title, /Secure Shell.*Waiting for YubiKey touch/)
         assert.equal(notification.message, "PIV 95 · SHA256:" + fingerprint)
-        const forget = settings.getByRole("button", { name: "Forget PIN" })
-        await forget.click()
-        await forget.waitFor({ state: "hidden" })
+        await settings.getByRole("button", { name: "Reset card" }).click()
+        await settings.getByText("Card reset requested.").waitFor()
     })
     await settings.close()
     assert.deepEqual([...await prompt("close")], [5])
@@ -186,86 +181,50 @@ test("revocation during touch discards the signature and the PIN", async () => {
     assert.deepEqual(await request(client, agent, state.packet), [5])
     await select(settings, "95", true)
     await settings.close()
-    await expectForgotten()
+    await expectLocked()
     settings = await revokeDuringTouch(forgetAll)
     assert.equal(await settings.locator("input:checked").count(), 0)
     assert.deepEqual(await request(client, agent, [11]), none)
     await select(settings, "93", true)
     await select(settings, "95", true)
     await settings.close()
-    await expectForgotten()
+    await expectLocked()
 })
 
-test("invalidate the PIN on expiry, failed verification or fewer retries", async () => {
-    const { card, state, client, agent, worker, prompt, enable, expectForgotten } = await launch()
-    await enable()
-    await worker.evaluate(() => {
-        const now = Date.now
-        Date.now = () => now() + 16 * 60_000
-    })
-    assert.deepEqual([...await prompt("close")], [5])
-    await enable()
-    card.validPin = "313233343536ffff"
+test("verification loss and failed transactions require a new PIN", async () => {
+    const { card, state, client, agent, unlock, expectLocked } = await launch()
+    await unlock()
+    card.verified = false
+    await expectLocked()
+    await unlock()
+    card.failEnd = true
     assert.deepEqual(await request(client, agent, state.packet), [5])
-    assert.deepEqual([...await prompt("close")], [5])
-    assert.equal(card.attempts, 3)
-    card.validPin = "363534333231ffff"
-    await enable()
-    card.tries = 2
-    await expectForgotten()
-    await enable()
-    card.tries = 3
-    assert.equal((await request(client, agent, state.packet))[0], 14)
-    card.tries = 2
-    await expectForgotten()
-    card.tries = 3
-    await expectForgotten()
+    card.failEnd = false
+    await expectLocked()
 })
 
-test("invalidate the PIN on card or connector changes", async () => {
-    const { card, selected, slots, client, agent, fixture, enable, expectForgotten } = await launch()
-    const keys = await request(client, agent, [11])
-    await enable()
-    card.serial++
-    assert.deepEqual(await request(client, agent, [11]), keys)
-    card.serial--
-    await expectForgotten()
-    await enable()
+test("a missing reader or failed metadata read ends the session", async () => {
+    const { card, client, agent, state, fixture, unlock, expectLocked } = await launch()
+    await unlock()
     card.disconnected = true
     assert.deepEqual(await request(client, agent, [11]), [5])
     card.disconnected = false
-    await expectForgotten()
-    await enable()
+    await expectLocked()
+    await unlock()
     await fixture.evaluate(() => { sessionStorage.setItem("failMetadata", "1") })
-    assert.deepEqual(await request(client, agent, [11]), [5])
+    assert.deepEqual(await request(client, agent, state.packet), [5])
     await fixture.evaluate(() => { sessionStorage.removeItem("failMetadata") })
-    await expectForgotten()
-    await enable()
-    slots.delete(0x20)
-    assert.deepEqual((await request(client, agent, [11])).slice(0, 5), [12, 0, 0, 0, 1])
-    slots.set(0x20, selected)
-    await expectForgotten()
+    await expectLocked()
 })
 
-test("lock, denied notifications and restart clear only the cached PIN", async () => {
-    const { state, ctx, client, agent, worker, enable, expectForgotten } = await launch()
+test("screen lock resets the card and restart preserves selections", async () => {
+    const { ctx, client, agent, worker, unlock, expectLocked } = await launch()
     const keys = await request(client, agent, [11])
-    await enable()
+    await unlock()
     await worker.evaluate(() => {
         (globalThis as typeof globalThis & { lock: (state: string) => void }).lock("locked")
     })
-    await expectForgotten()
-    await enable()
-    state.notifications = false
-    await worker.evaluate(() => {
-        Object.assign(chrome.notifications, { getPermissionLevel: () => Promise.resolve("denied") })
-    })
-    await expectForgotten()
-    state.notifications = true
-    await worker.evaluate(() => {
-        Object.assign(chrome.notifications, { getPermissionLevel: () => Promise.resolve("granted") })
-    })
-    await enable()
+    await expectLocked()
     const cdp = await ctx.newCDPSession(client)
     const running = Promise.withResolvers<string>()
     cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
@@ -276,15 +235,17 @@ test("lock, denied notifications and restart clear only the cached PIN", async (
     await cdp.send("ServiceWorker.stopWorker", { versionId: await running.promise })
     await cdp.detach()
     assert.deepEqual(await request(client, agent, [11]), keys)
-    await expectForgotten()
+    await expectLocked()
 })
 
-test("a PIN notification focuses the pending prompt", async () => {
-    const { state, ctx, client, agent, worker } = await launch()
+test("a pending PIN prompt keeps focus control and rejects overlapping requests", async () => {
+    const { card, state, ctx, client, agent, worker } = await launch()
     const opened = ctx.waitForEvent("page")
     const response = request(client, agent, state.packet)
     const page = await opened
     await page.locator("#pin").waitFor()
+    assert.equal(await worker.evaluate(() => "runAgent" in globalThis || "cardCall" in globalThis), false)
+    assert.deepEqual(await request(client, agent, [11]), [5])
     await client.bringToFront()
     const ids = await worker.evaluate(async () => Object.keys(await chrome.notifications.getAll()))
     assert.equal(ids.length, 1)
@@ -296,11 +257,12 @@ test("a PIN notification focuses the pending prompt", async () => {
     await page.close()
     assert.deepEqual(await response, [5])
     assert.deepEqual(await worker.evaluate(() => chrome.notifications.getAll()), {})
+    assert.equal(card.resets, 0)
+    assert.equal((await request(client, agent, [11]))[0], 12)
 })
 
-test("clock rollback cannot extend approval or PIN reuse", async () => {
-    const { card, state, ctx, client, agent, worker, enable, expectForgotten } = await launch()
-    await enable()
+test("clock rollback cannot extend a pending PIN prompt", async () => {
+    const { card, state, ctx, client, agent, worker } = await launch()
     const rollback = async (ms: number) => {
         await worker.evaluate(ms => {
             const wall = Date.now()
@@ -309,8 +271,6 @@ test("clock rollback cannot extend approval or PIN reuse", async () => {
             performance.now = () => elapsed + ms
         }, ms)
     }
-    await rollback(15 * 60_000)
-    await expectForgotten()
     const opened = ctx.waitForEvent("page")
     const expired = request(client, agent, state.packet)
     const page = await opened
@@ -326,10 +286,9 @@ test("clock rollback cannot extend approval or PIN reuse", async () => {
 })
 
 test("malformed card replies fail before verification", async () => {
-    const { card, slots, state, client, agent, prompt } = await launch()
+    const { card, state, client, agent, prompt } = await launch()
     const prior = card.attempts
     card.malformed = true
-    assert.deepEqual(await request(client, agent, [11]), none)
     assert.deepEqual(await request(client, agent, state.packet), [5])
     card.metadata = false
     assert.deepEqual(await request(client, agent, state.packet), [5])
@@ -340,14 +299,11 @@ test("malformed card replies fail before verification", async () => {
     card.serial = 0
     assert.equal((await prompt("123456"))[0], 14)
     assert.equal(card.attempts - prior, 1)
-    const before = card.resets
-    slots.delete(0x20)
-    assert.deepEqual(await request(client, agent, state.packet), [5])
-    assert.equal(card.resets, before + 1)
 })
 
 test("RSA requires SHA-2 and replacement keys require selection", async () => {
     const { card, selected, slots, challenge, state, ctx, client, agent, setup, prompt, select, signRequest } = await launch()
+    card.policy = [3, 2]
     card.slotKey = rsaKey(selected.certificate)
     slots.set(0x20, card.slotKey)
     let settings = await setup()
@@ -383,32 +339,58 @@ test("RSA requires SHA-2 and replacement keys require selection", async () => {
     assert.deepEqual(await request(client, agent, signRequest(selected.blob)), [5])
 })
 
-test("closing the toolbar during discovery preserves a valid PIN", async () => {
-    const { ctx, client, agent, fixture, state, setup, enable } = await launch()
-    await enable()
-    await fixture.evaluate(() => {
-        const reader = window as Window & typeof globalThis & { transmit: (c: number[]) => Promise<number[]> }
-        const transmit = reader.transmit
-        const reading = Promise.withResolvers<undefined>()
-        const resume = Promise.withResolvers<undefined>()
-        const closed = Promise.withResolvers<undefined>()
-        Object.assign(window, { reading: reading.promise, resume: resume.resolve, closedReader: closed.promise })
-        chrome.runtime.onConnectExternal.addListener(port => {
-            port.onDisconnect.addListener(() => { closed.resolve(undefined) })
-        })
-        reader.transmit = async command => {
-            reading.resolve(undefined)
-            await resume.promise
-            return transmit(command)
-        }
-    })
-    const toolbar = await ctx.newPage()
-    await toolbar.goto("chrome-extension://" + agent + "/index.html")
-    await fixture.evaluate("reading")
-    await toolbar.close()
-    await fixture.evaluate("resume(); closedReader")
-    const reopened = await setup()
-    assert.equal(await reopened.locator("#forget").isVisible(), true)
-    await reopened.close()
+test("PIN Once honors prior verification and PIN Never signs without a PIN", async () => {
+    const { card, state, client, agent, ctx } = await launch()
+    const count = ctx.pages().length
+    card.verified = true
     assert.equal((await request(client, agent, state.packet))[0], 14)
+    card.verified = false
+    card.policy = [1, 1]
+    assert.equal((await request(client, agent, state.packet))[0], 14)
+    assert.equal(card.attempts, 0)
+    assert.equal(ctx.pages().length, count)
+})
+
+test("retired slots require the upstream issuer, slot 9a accepts other issuers", async () => {
+    const { slots, setup, select, client, agent, objects } = await launch(false)
+    const other = key()
+    const issuer = other.certificate.indexOf("yubikey-agent")
+    assert(issuer > 0)
+    other.certificate[issuer] = 88
+    slots.set(0x1e, other)
+    slots.set(5, other)
+    const settings = await setup()
+    assert.equal(await settings.getByRole("checkbox", { name: "PIV 93" }).count(), 0)
+    assert.equal(objects.has(10), false)
+    await select(settings, "9a", true)
+    const keys = await request(client, agent, [11])
+    assert.deepEqual(read(Buffer.from(keys.slice(5)))[0], other.blob)
+})
+
+test("manual reset ends card verification and reports reset failures", async () => {
+    const { card, setup, unlock } = await launch()
+    await unlock()
+    const settings = await setup()
+    const reset = settings.getByRole("button", { name: "Reset card" })
+    await reset.click()
+    await settings.getByText("Card reset requested.").waitFor()
+    assert.equal(card.verified, false)
+    await unlock()
+    card.failReset = true
+    await reset.click()
+    await settings.getByText("Could not reset the YubiKey.").waitFor()
+})
+
+test("select a duplicate by slot and list it only once", async () => {
+    const { card, selected, slots, signed, client, agent, setup, select, prompt } = await launch(false)
+    slots.set(0x1e, selected)
+    const settings = await setup()
+    await select(settings, "95", true)
+    assert.equal((await prompt("654321"))[0], 14)
+    assert.deepEqual(signed, [0x95])
+    await select(settings, "93", true)
+    const keys = await request(client, agent, [11])
+    assert.deepEqual(keys.slice(0, 5), [12, 0, 0, 0, 1])
+    assert.equal(read(read(Buffer.from(keys.slice(5)))[1])[0].toString(), "PIV 93")
+    assert.equal(card.held, false)
 })

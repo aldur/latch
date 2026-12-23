@@ -1,6 +1,5 @@
 // Copyright 2017 The ChromiumOS Authors
 // Adapted from ChromiumOS Secure Shell. See lib/LICENSE.
-import { Card } from "../lib/piv.js"
 
 type API = GoogleSmartCard.PcscLiteClient.API
 
@@ -13,55 +12,68 @@ async function call<T extends unknown[]>(request: PcscResult<T>): Promise<T> {
     })
 }
 
-// Hold the exclusive handle only for this list or signature request.
-export async function withCard<T>(operation: AbortController, run: (card: Card) => Promise<T>) {
-    const { PcscLiteClient: client, PcscLiteCommon } = GoogleSmartCard
-    const channel = new client.Context("GSC 384", PcscLiteCommon.Constants.SERVER_OFFICIAL_APP_ID)
-    const { signal } = operation
-    let finished = false
-    const dispose = () => { channel.dispose() }
-    const timer = setTimeout(dispose, 75000)
-    try {
-        signal.throwIfAborted()
-        const api = await new Promise<API>((resolve, reject) => {
+export class Connector {
+    private channel?: GoogleSmartCard.PcscLiteClient.Context
+    private api?: Promise<API>
+
+    close() {
+        const channel = this.channel
+        this.channel = this.api = undefined
+        channel?.dispose()
+    }
+
+    private open(disconnected: () => void) {
+        const { PcscLiteClient, PcscLiteCommon } = GoogleSmartCard
+        const channel = this.channel = new PcscLiteClient.Context("GSC 384", PcscLiteCommon.Constants.SERVER_OFFICIAL_APP_ID)
+        return new Promise<API>((resolve, reject) => {
             channel.addOnInitializedCallback(resolve)
             channel.addOnDisposeCallback(() => {
-                if (finished) return
-                const error = Error("Check Smart Card Connector and its permissions.")
-                reject(error)
-                operation.abort(error)
+                if (this.channel === channel) disconnected()
+                reject(Error("Check Smart Card Connector and its permissions."))
             })
             channel.initialize()
         })
-        signal.throwIfAborted()
-        const A = client.API
-        const [context] = await call(api.SCardEstablishContext(A.SCARD_SCOPE_SYSTEM, null, null))
-        try {
-            const [readers] = await call(api.SCardListReaders(context, null))
-            if (readers.length !== 1) throw Error("Connect one PIV reader.")
-            signal.throwIfAborted()
-            const [handle] = await call(api.SCardConnect(context, readers[0], A.SCARD_SHARE_EXCLUSIVE, A.SCARD_PROTOCOL_T1))
-            try {
-                const card = new Card(readers[0], signal, async command => {
-                    try {
-                        const [, response] = await call(api.SCardTransmit(handle, A.SCARD_PCI_T1, command))
-                        return new Uint8Array(response)
-                    } catch (error) {
-                        operation.abort(error)
-                        throw error
-                    }
-                })
-                await card.select()
-                return await run(card)
-            } finally {
-                await call(api.SCardDisconnect(handle, A.SCARD_RESET_CARD))
+    }
+
+    async run(name: string, args: [number, string | number | Uint8Array], disconnected: () => void) {
+        const A = GoogleSmartCard.PcscLiteClient.API
+        const api = await (this.api ??= this.open(disconnected))
+        const [id, value] = args
+        switch (name) {
+            case "context": return (await call(api.SCardEstablishContext(A.SCARD_SCOPE_SYSTEM, null, null)))[0]
+            case "readers": {
+                const [readers] = await call(api.SCardListReaders(id, null))
+                if (readers.length !== 1) throw Error("Connect one PIV reader.")
+                return readers
             }
-        } finally {
-            await call(api.SCardReleaseContext(context))
+            case "connect": return (await call(api.SCardConnect(id, String(value), A.SCARD_SHARE_SHARED, A.SCARD_PROTOCOL_T1)))[0]
+            case "begin":
+                await call(api.SCardBeginTransaction(id))
+                break
+            case "end":
+                await call(api.SCardEndTransaction(id, A.SCARD_LEAVE_CARD))
+                break
+            case "transmit": {
+                if (!(value instanceof Uint8Array)) throw Error("Invalid command.")
+                try {
+                    const [, reply] = await call(api.SCardTransmit(id, A.SCARD_PCI_T1, Array.from(value)))
+                    const bytes = new Uint8Array(reply)
+                    if (bytes.length > 258) throw Error("Invalid card reply.")
+                    return bytes
+                } finally {
+                    value.fill(0)
+                }
+            }
+            case "disconnect": {
+                const disposition = [A.SCARD_LEAVE_CARD, A.SCARD_RESET_CARD, A.SCARD_UNPOWER_CARD][Number(value)]
+                await call(api.SCardDisconnect(id, disposition))
+                break
+            }
+            case "release":
+                await call(api.SCardReleaseContext(id))
+                break
+            default: throw Error("Unknown card request.")
         }
-    } finally {
-        finished = true
-        clearTimeout(timer)
-        dispose()
+        return true
     }
 }

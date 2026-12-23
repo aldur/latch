@@ -25,17 +25,15 @@ const license = await download(
     pkg.connector.licenseSha256,
 )
 if (manifest.version !== pkg.version) throw Error("Version mismatch.")
-const licenses = execFileSync("pnpm", ["licenses", "list", "--prod", "--json"], { encoding: "utf8" })
-const packages = JSON.parse(licenses) as Record<string, { name: string, paths: string[] }[]>
-const notices = ["LICENSE", "lib/LICENSE"].map(path => path + "\n" + readFileSync(path, "utf8"))
-for (const { name, paths } of Object.values(packages).flat()) {
-    for (const path of paths) notices.push("node_modules/" + name + "/LICENSE\n" + readFileSync(path + "/LICENSE", "utf8"))
-}
+const agent = process.env.GSC_AGENT
+if (!agent) throw Error("Run the build inside nix develop.")
+const notices = ["LICENSE", "lib/LICENSE", agent + "/agent.txt"].map(path => readFileSync(path, "utf8"))
 
 const out = "dist"
 rmSync(out, { recursive: true, force: true })
 mkdirSync(out)
 for (const file of ["index.html", "style.css", "icon.png"]) copyFileSync("extension/" + file, out + "/" + file)
+for (const file of ["agent.wasm", "wasm_exec.js"]) copyFileSync(agent + "/" + file, out + "/" + file)
 writeFileSync(out + "/connector.js", client)
 writeFileSync(out + "/licenses.txt", notices.join("\n") + "\n" + license.toString())
 writeFileSync(out + "/manifest.json", JSON.stringify({ ...manifest, $schema: undefined }))
@@ -50,4 +48,4 @@ await build({
 const files = readdirSync(out).sort()
 for (const file of files) utimesSync(out + "/" + file, 946684800, 946684800)
 rmSync("gsc-384.zip", { force: true })
-execFileSync("zip", ["-Xq", "../gsc-384.zip", ...files], { cwd: out, env: { ...process.env, TZ: "UTC" } })
+execFileSync("zip", ["-X9q", "../gsc-384.zip", ...files], { cwd: out, env: { ...process.env, TZ: "UTC" } })

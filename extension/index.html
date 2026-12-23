@@ -13,10 +13,10 @@
       <h1>SSH relay server options</h1>
       <p>Use this option in Terminal or Secure Shell.</p>
       <code></code>
-      <button id="forget" hidden>Forget PIN</button>
+      <button id="reset">Reset card</button>
       <button id="forget-all">Forget all keys</button>
       <h2>PIV keys</h2>
-      <p>Select the keys SSH can use on this device.</p>
+      <p>Only select keys you trust for SSH. The card controls when a PIN or touch is required.</p>
       <ul></ul>
     </section>
     <section id="approval" hidden>
@@ -27,12 +27,6 @@
         <label for="pin">PIV PIN</label>
         <span id="attempts"></span>
         <input id="pin" type="password" autocomplete="off" required minlength="6" maxlength="8">
-        <div id="cache" hidden>
-          <label><input id="remember" type="checkbox" autocomplete="off">
-            Remember PIN for 15 minutes</label>
-          <p>This page and servers with agent forwarding can request
-            signatures without a PIN prompt. Each needs a touch.</p>
-        </div>
         <footer>
           <button type="button" id="cancel">Cancel</button>
           <button>Sign</button>

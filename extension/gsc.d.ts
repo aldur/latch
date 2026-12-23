@@ -16,10 +16,14 @@ declare namespace GoogleSmartCard {
         }
         class API {
             static SCARD_SCOPE_SYSTEM: number
-            static SCARD_SHARE_EXCLUSIVE: number
+            static SCARD_SHARE_SHARED: number
             static SCARD_PROTOCOL_T1: number
             static SCARD_PCI_T1: object
+            static SCARD_LEAVE_CARD: number
             static SCARD_RESET_CARD: number
+            static SCARD_UNPOWER_CARD: number
+            SCardBeginTransaction(handle: number): PcscResult<[]>
+            SCardEndTransaction(handle: number, disposition: number): PcscResult<[]>
             SCardEstablishContext(scope: number, a: null, b: null): PcscResult<[number]>
             SCardListReaders(context: number, groups: null): PcscResult<[string[]]>
             SCardConnect(

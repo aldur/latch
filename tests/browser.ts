@@ -95,7 +95,7 @@ export async function launch(preselect = true) {
     function signRequest(blob: Buffer, flags = 0) {
         return [13, ...field(blob), ...field(challenge), 0, 0, 0, flags]
     }
-    const state = { packet: signRequest(selected.blob), notifications: true }
+    const state = { packet: signRequest(selected.blob) }
     async function setup() {
         const page = await popup()
         await page.getByText("PIV 95", { exact: false }).waitFor()
@@ -112,23 +112,28 @@ export async function launch(preselect = true) {
         await select(settings, "95", true)
         await settings.close()
     }
-    async function prompt(action: string, error?: string, remember = false, source = client,
-        change?: () => void) {
+    async function prompt(action: string, error?: string, retry?: string, change?: () => void) {
         const opened = ctx.waitForEvent("page")
-        const response = request(source, agent, state.packet)
+        const response = request(client, agent, state.packet)
         const page = await opened
         await page.bringToFront()
         await page.getByText("PIV 95", { exact: false }).waitFor()
-        const checkbox = page.getByRole("checkbox")
-        if (state.notifications && card.tries > 1 && card.serial && card.policy.join() === "2,2" && (card.metadata || card.attestation)) {
-            assert.equal(await checkbox.isChecked(), false)
-        } else assert.equal(await checkbox.count(), 0)
+        assert.equal(card.held, false)
+        async function submit(pin: string) {
+            await page.fill("#pin", pin)
+            await page.click("button:last-child")
+        }
         if (action === "close") await page.close()
         else {
-            if (remember) await checkbox.check()
-            await page.fill("#pin", action)
             change?.()
-            await page.click("button:last-child")
+            await submit(action)
+            if (retry) {
+                await page.getByText("Incorrect PIN.", { exact: false }).waitFor()
+                assert.equal(await page.locator("#attempts").textContent(), "Attempts left: " + String(card.tries))
+                assert.equal(await page.locator("#pin").inputValue(), "")
+                assert.equal(card.held, false)
+                await submit(retry)
+            }
         }
         const result = await response
         if (error) {
@@ -137,16 +142,16 @@ export async function launch(preselect = true) {
         }
         return Buffer.from(result)
     }
-    async function enable() {
-        assert.equal((await prompt("654321", undefined, true))[0], 14)
+    async function unlock() {
+        assert.equal((await prompt("654321"))[0], 14)
     }
-    async function expectForgotten() {
+    async function expectLocked() {
         const before = card.attempts
         assert.deepEqual([...await prompt("close")], [5])
         assert.equal(card.attempts, before)
     }
     return {
         ...readerFixture, state, ctx, client, agent, worker, fixture, setup, prompt, select,
-        signRequest, enable, expectForgotten,
+        signRequest, unlock, expectLocked,
     }
 }

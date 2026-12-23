@@ -7,12 +7,13 @@
   "scripts": {
     "lint": "tsc --noEmit && eslint . --max-warnings 0",
     "build": "tsc -p tsconfig.build.json && node build.ts",
-    "test": "pnpm run build && vitest run",
-    "test:short": "vitest run --project node"
+    "test": "pnpm run build && vitest run"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@fast-check/vitest": "0.6.2",
+    "@peculiar/asn1-rsa": "3.2.0",
+    "@peculiar/asn1-schema": "3.2.0",
+    "@peculiar/asn1-x509": "3.2.0",
     "@stylistic/eslint-plugin": "6.1.0",
     "@types/chrome": "0.3.10",
     "@types/node": "24.19.5",
@@ -22,13 +23,6 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
-  },
-  "dependencies": {
-    "@peculiar/asn1-ecc": "3.2.0",
-    "@peculiar/asn1-rsa": "3.2.0",
-    "@peculiar/asn1-schema": "3.2.0",
-    "@peculiar/asn1-x509": "3.2.0",
-    "@peculiar/utils": "4.1.2"
   },
   "connector": {
     "repo": "GoogleChromeLabs/chromeos_smart_card_connector",

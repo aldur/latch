@@ -72,7 +72,8 @@ export function simulateCard() {
         signer: selected.privateKey, slotKey: selected, resets: 0, attempts: 0,
         validPin: "363534333231ffff", tries: 3, readerName: "YubiKey", serial: 1,
         policy: [2, 2], metadata: true, attestation: true, rsaHash: "",
-        malformed: false, disconnected: false,
+        malformed: false, disconnected: false, verified: false, held: false, connects: 0,
+        removed: false, failReset: false, failEnd: false, selected: true,
         waiting: undefined as PromiseWithResolvers<undefined> | undefined,
         touch: undefined as PromiseWithResolvers<undefined> | undefined,
     }
@@ -82,23 +83,24 @@ export function simulateCard() {
         const c = Buffer.from(command)
         let data = Buffer.alloc(0)
         switch (c[1]) {
-            case 0xa4: break
+            case 0xa4: card.selected = true; break
+            case 0xfd: return [5, card.metadata ? 7 : 2, 1, 144, 0]
             case 0xf8:
-                if (!card.serial) return [0x6d, 0]
                 data = Buffer.from([0, 0, 0, card.serial])
                 break
             case 0xf7: {
                 if (!card.metadata) return [0x6d, 0]
-                const k = c[3] === 0x95 ? card.slotKey : slots.get(c[3] - 0x75)
+                if (c[3] === 0x80) return [6, 2, 3, card.tries, 144, 0]
+                const k = c[3] === 0x95 ? card.slotKey : slots.get(c[3] === 0x9a ? 5 : c[3] - 0x75)
                 assert(k)
                 data = Buffer.concat([Buffer.from([1, 1, k.algorithm, 2, 2, ...card.policy, 3, 1, 1]), tlv(4, k.material)])
-                if (card.malformed) data = Buffer.concat([data, Buffer.from([2, 2, 2, 2])])
+                if (card.malformed) data = Buffer.from([2, 2, 2])
                 break
             }
             case 0xf9:
                 if (!card.attestation) return [0x6d, 0]
                 assert.equal(c[2], 0x95)
-                data = card.malformed ? Buffer.from([0x70, 0x82, 1]) : attest(card.slotKey, card.policy)
+                data = card.malformed ? Buffer.from([0x30, 0x82, 1]) : attest(card.slotKey, card.policy)
                 break
             case 0xcb: {
                 objects.add(c[9])
@@ -109,18 +111,25 @@ export function simulateCard() {
             }
             case 0xc0: data = rest; break
             case 0x20:
-                if (c.length === 4) return [99, 192 + card.tries]
+                if (!card.selected) return [0x6d, 0]
+                if (c.length === 5) return card.verified ? [144, 0] : [99, 192 + card.tries]
                 card.attempts++
-                if (c.subarray(5).toString("hex") !== card.validPin) return [99, 194]
+                if (c.subarray(5).toString("hex") !== card.validPin) {
+                    card.verified = false
+                    return [99, 192 + --card.tries]
+                }
+                card.tries = 3
+                card.verified = true
                 break
             case 0x87: {
+                assert(card.verified || card.policy[0] === 1)
                 if (c[0] === 0x10) {
                     assert.equal(c[4], 255)
                     chain = c.subarray(5)
                     break
                 }
                 if (c[2] === 7) {
-                    const encoded = Buffer.concat([chain, c.subarray(5, -1)])
+                    const encoded = Buffer.concat([chain, c.subarray(5, 5 + c[4])])
                     chain = Buffer.alloc(0)
                     assert.equal(encoded.length, 266)
                     const digest = createHash(card.rsaHash).update(challenge).digest()
@@ -152,12 +161,42 @@ export async function connectReader(fixture: Page) {
     const { card, transmit } = simulation
     await fixture.exposeFunction("transmit", transmit)
     await fixture.exposeFunction("readerName", () => card.disconnected ? [] : [card.readerName])
-    await fixture.exposeFunction("reset", () => { card.resets++ })
+    await fixture.exposeFunction("operation", (op: string, value: number) => {
+        switch (op) {
+            case "SCardConnect":
+                assert.equal(value, 2)
+                card.connects++
+                break
+            case "SCardBeginTransaction":
+                if (card.removed) {
+                    card.removed = card.verified = false
+                    return false
+                }
+                assert.equal(card.held, false)
+                card.held = true
+                break
+            case "SCardEndTransaction":
+                assert(card.held)
+                card.held = false
+                if (card.failEnd) return false
+                break
+            case "SCardDisconnect":
+                card.held = false
+                if (value === 1) {
+                    if (card.failReset) return false
+                    card.verified = false
+                    card.resets++
+                }
+                break
+            case "SCardTransmit": assert(card.held)
+        }
+        return true
+    })
     await fixture.evaluate(() => {
-        interface Call { type: string, data: { request_id: number, payload: { function_name: string, arguments: number[][] } } }
+        interface Call { type: string, data: { request_id: number, payload: { function_name: string, arguments: [number, number, number[]] } } }
         const card = window as Window & typeof globalThis & {
             transmit: (c: number[]) => Promise<number[]>
-            reset: () => Promise<void>
+            operation: (op: string, value: number) => Promise<boolean>
             readerName: () => Promise<string[]>
         }
         chrome.runtime.onConnectExternal.addListener(port => {
@@ -166,6 +205,9 @@ export async function connectReader(fixture: Page) {
                     port.postMessage({ type: "pong", data: { channel_id: 1 } })
                     return
                 }
+                const { function_name: name, arguments: args } = data.payload
+                const value = name === "SCardConnect" ? Number(args[2]) : args[1]
+                const ok = card.operation(name, value)
                 if (data.payload.function_name === "SCardTransmit" && data.payload.arguments[2][1] === 0xf7 &&
                     sessionStorage.getItem("failMetadata")) {
                     port.postMessage({ type: "pcsc_lite_function_call::response",
@@ -178,12 +220,14 @@ export async function connectReader(fixture: Page) {
                     SCardListReaders: async () => [await card.readerName()],
                     SCardConnect: () => [2, 2],
                     SCardTransmit: async () => [{}, await card.transmit(data.payload.arguments[2])],
-                    SCardDisconnect: () => card.reset().then(() => []),
+                    SCardBeginTransaction: () => [],
+                    SCardEndTransaction: () => [],
+                    SCardDisconnect: () => [],
                     SCardReleaseContext: () => [],
                 }
-                void Promise.resolve(calls[data.payload.function_name]()).then(result => {
-                    port.postMessage({ type: "pcsc_lite_function_call::response",
-                        data: { request_id: data.request_id, payload: [0, ...result] } })
+                void ok.then(async success => {
+                    const payload = success ? [0, ...await calls[name]()] : [-2146434967]
+                    port.postMessage({ type: "pcsc_lite_function_call::response", data: { request_id: data.request_id, payload } })
                 })
             })
         })

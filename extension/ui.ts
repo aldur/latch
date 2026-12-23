@@ -23,7 +23,7 @@ function showKey(key: Label | Choice) {
         box.onchange = () => {
             box.disabled = true
             const save = box.checked ? chrome.storage.local.set({ [key.id]: true }) : chrome.storage.local.remove(key.id)
-            void save.then(() => { forget.hidden = true }).catch(() => {
+            void save.catch(() => {
                 box.checked = !box.checked
                 statusLine.textContent = "Could not save your selection. Try again."
             }).finally(() => { box.disabled = false })
@@ -37,13 +37,11 @@ function showKey(key: Label | Choice) {
     element("section:not([hidden]) ul").append(item)
 }
 
-type State = { error: string, cached?: boolean } | { keys: Choice[], cached: boolean } | { cached: boolean }
-    | { label: Label, attempts: number | null, client: string, canRemember: boolean }
+type State = { error: string } | { keys: Choice[] } | { reset: true }
+    | { label: Label, attempts: number, client: string, wrong: boolean }
 const port = chrome.runtime.connect()
 const statusLine = element("#status")
 const input = element("#pin") as HTMLInputElement
-const remember = element("#remember") as HTMLInputElement
-const forget = element("#forget")
 const form = element("form") as HTMLFormElement
 let failed = false
 
@@ -54,7 +52,6 @@ if (!location.hash) {
 }
 
 port.onMessage.addListener((message: State) => {
-    if ("cached" in message) forget.hidden = !message.cached
     if ("error" in message) {
         failed = true
         form.hidden = true
@@ -63,14 +60,17 @@ port.onMessage.addListener((message: State) => {
     } else if ("keys" in message) {
         statusLine.textContent = message.keys.length ? "" : "No supported PIV certificates."
         message.keys.forEach(showKey)
-    } else if ("label" in message) {
+    } else if ("reset" in message) {
+        statusLine.textContent = "Card reset requested."
+    } else {
         document.title = "PIV PIN · GSC 384"
         element("#approval").hidden = false
         element("#client").textContent = message.client + " requested a signature. GSC 384 cannot verify its purpose. Sign only if you started the request."
+        element("#approval ul").replaceChildren()
         showKey(message.label)
-        if (message.attempts !== null) element("#attempts").textContent = "Attempts left: " + String(message.attempts)
-        element("#cache").hidden = !message.canRemember
-        remember.checked = false
+        element("#attempts").textContent = message.attempts < 0 ? "" : "Attempts left: " + String(message.attempts)
+        statusLine.textContent = message.wrong ? "Incorrect PIN. Try again." : ""
+        form.hidden = false
         input.focus()
     }
 })
@@ -79,11 +79,10 @@ port.onDisconnect.addListener(() => {
     input.value = ""
     if (location.hash && !failed) window.close()
 })
-forget.onclick = () => { port.postMessage("forget") }
+element("#reset").onclick = () => { port.postMessage("reset") }
 element("#forget-all").onclick = () => {
     void chrome.storage.local.clear().then(() => {
         for (const box of document.querySelectorAll<HTMLInputElement>("#setup input")) box.checked = false
-        forget.hidden = true
         statusLine.textContent = "All key selections cleared."
     }).catch(() => { statusLine.textContent = "Could not clear key selections. Try again." })
 }
@@ -96,7 +95,7 @@ form.onsubmit = event => {
         statusLine.textContent = "Use 6 to 8 PIN bytes."
         return
     }
-    port.postMessage({ pin: input.value, remember: remember.checked })
+    port.postMessage(input.value)
     input.value = ""
     form.hidden = true
     statusLine.textContent = "Touch your key if it flashes."
