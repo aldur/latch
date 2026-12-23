@@ -1,11 +1,11 @@
-# GSC 384
+# Latch
 
-GSC 384 is an experimental SSH agent for ChromeOS Terminal and Secure Shell.
+Latch is an experimental SSH agent for ChromeOS Terminal and Secure Shell.
 It lets you choose which PIV keys SSH can use. No Linux guest is required.
 
 If your YubiKey has an old key in slot `9a` and a P-384 key in slot `95`,
 select only `95`. SSH sees only that public key. When you connect, the
-YubiKey signs the request. GSC 384 verifies the signature and returns
+YubiKey signs the request. Latch verifies the signature and returns
 it to SSH. The private key stays on the YubiKey.
 
 ## Connect
@@ -18,24 +18,24 @@ The server must already accept the matching SSH public key.
 1. [Build or verify the ZIP](#build-or-verify-the-zip). Extract it outside
    Linux shares. In `chrome://extensions`, enable **Developer mode** and
    select **Load unpacked**. Choose the folder with `manifest.json`.
-2. Start Smart Card Connector, insert the card and open **GSC 384** in
+2. Start Smart Card Connector, insert the card and open **Latch** in
    the Chrome toolbar. Before granting access, match the ID in the
-   Connector prompt to the GSC 384 ID in `chrome://extensions`.
+   Connector prompt to the Latch extension ID in `chrome://extensions`.
 3. Under **PIV keys**, check the fingerprints and select your keys.
-   GSC 384 starts with no keys selected.
+   Latch starts with no keys selected.
 4. Select **Copy**. Paste the option into **SSH relay server options**
    for your Terminal or Secure Shell connection. Replace any previous
    `--ssh-agent` option. You can now close the popup.
 5. Connect. If a PIN window opens, check the client, slot and fingerprint.
    Enter your PIV PIN and select **Sign**. Touch the key if it flashes.
 
-**Cancel unexpected requests.** GSC 384 cannot verify the destination or
+**Cancel unexpected requests.** Latch cannot verify the destination or
 purpose of a signature. With agent forwarding, a remote server can also
 request signatures.
 
 ## Key selection
 
-GSC 384 runs [yubikey-agent v0.2.0][ya] in a Chrome service worker.
+Latch runs [yubikey-agent v0.2.0][ya] in a Chrome service worker.
 
 - Slot `9a` accepts certificates from other tools.
 - Slots `82` through `95` require `yubikey-agent` as the issuer
@@ -67,7 +67,7 @@ takes more than five seconds, look for a touch notification.
 
 ## Card access
 
-GSC 384 sends your PIN through Smart Card Connector to the YubiKey.
+Latch sends your PIN through Smart Card Connector to the YubiKey.
 It keeps a shared connection. The card remembers PIN verification.
 Other card apps can use or reset that state.
 
@@ -82,15 +82,16 @@ policy. This can require a key generated on the card.
 ## Build or verify the ZIP
 
 **Build locally.** On Linux with Nix, run `nix develop -c bash ci.sh`.
-This builds `gsc-384.zip` and tests the extension in Chromium with a
+This builds `latch.zip` and tests the extension in Chromium with a
 simulated card.
 
-**Verify a download.** Extract the `gsc-384` artifact from a tagged GitHub
-Actions build. Verify the inner ZIP with the GitHub CLI. Substitute the
-repository and tag you trust. Stop if verification fails.
+**Verify a download.** Extract the artifact from a tagged GitHub Actions
+build. The inner ZIP name includes the version, commit and run number.
+Use its filename and the repository and tag you trust.
 
 ```sh
-gh attestation verify gsc-384.zip -R OWNER/REPO --source-ref refs/tags/v0.1.0 \
+gh attestation verify latch-v0.1.0-abcdef123456-42.zip -R OWNER/REPO \
+  --source-ref refs/tags/v0.1.0 \
   --signer-workflow OWNER/REPO/.github/workflows/extension.yml
 ```
 
@@ -99,7 +100,7 @@ of the same folder and select **Reload** in `chrome://extensions`.
 
 ## Implementation
 
-GSC 384 adapts the [ChromiumOS Secure Shell backend][src].
+Latch adapts the [ChromiumOS Secure Shell backend][src].
 
 [The build](wasm/default.nix) pins yubikey-agent and its Go dependencies.
 The agent is a command with an internal PIV package. We compile the

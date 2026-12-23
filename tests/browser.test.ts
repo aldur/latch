@@ -18,6 +18,8 @@ async function forgetAll(settings: Page) {
 
 test("the release ZIP starts without Smart Card Connector and keeps the PIN form hidden", async () => {
     const { page, agent } = await openPackage()
+    assert.equal(await page.title(), "Latch")
+    assert.equal(await page.evaluate(() => chrome.runtime.getManifest().name), "Latch — SSH agent for ChromeOS")
     assert.equal(await page.locator("code").innerText(), "--ssh-agent=" + agent)
     await page.getByText("Check Smart Card Connector and its permissions.", { exact: true }).waitFor()
     assert.equal(await page.locator("#pin").isVisible(), false)

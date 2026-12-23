@@ -1,9 +1,10 @@
 {
   "$schema": "https://www.schemastore.org/chrome-manifest.json",
   "manifest_version": 3,
-  "name": "GSC 384",
+  "name": "Latch — SSH agent for ChromeOS",
+  "short_name": "Latch",
   "version": "0.1.0",
-  "description": "Use PIV keys for SSH in ChromeOS Terminal and Secure Shell.",
+  "description": "Choose which YubiKey PIV keys to use in ChromeOS Terminal and Secure Shell.",
   "minimum_chrome_version": "140",
   "icons": { "128": "icon.png" },
   "action": { "default_popup": "index.html" },

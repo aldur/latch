@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync,
 import { build } from "esbuild"
 import manifest from "./extension/manifest.json" with { type: "json" }
 
-const { GSC_AGENT: agent, GSC_CLIENT: client, GSC_LICENSE: license } = process.env
+const { LATCH_AGENT: agent, GSC_CLIENT: client, GSC_LICENSE: license } = process.env
 if (!agent || !client || !license) throw Error("Run the build inside nix develop.")
 const notices = ["LICENSE", "extension/LICENSE", agent + "/agent.txt", license].map(path => readFileSync(path, "utf8"))
 
@@ -25,5 +25,5 @@ await build({
 
 const files = readdirSync(out).sort()
 for (const file of files) utimesSync(out + "/" + file, 946684800, 946684800)
-rmSync("gsc-384.zip", { force: true })
-execFileSync("zip", ["-X9q", "../gsc-384.zip", ...files], { cwd: out, env: { ...process.env, TZ: "UTC" } })
+rmSync("latch.zip", { force: true })
+execFileSync("zip", ["-X9q", "../latch.zip", ...files], { cwd: out, env: { ...process.env, TZ: "UTC" } })

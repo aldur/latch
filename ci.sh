@@ -14,7 +14,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 if [[ ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_dispatch ]]; then
     pnpm audit
     latest=$(curl -fsSL https://proxy.golang.org/filippo.io/yubikey-agent/@latest | jq -er .Version)
-    if [[ $latest != "v$GSC_AGENT_VERSION" ]]; then
+    if [[ $latest != "v$LATCH_AGENT_VERSION" ]]; then
         echo "Review yubikey-agent $latest and update wasm/default.nix." >&2
         exit 1
     fi
@@ -29,3 +29,9 @@ fi
 
 pnpm run lint
 pnpm test
+
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    artifact="latch-v${version}-${GITHUB_SHA:0:12}-${GITHUB_RUN_NUMBER}"
+    mv latch.zip "$artifact.zip"
+    echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+fi

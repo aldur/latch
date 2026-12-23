@@ -74,9 +74,9 @@ port.onMessage.addListener((message: State) => {
     } else if ("reset" in message) {
         statusLine.textContent = message.reset ? "Card reset requested." : "Resetting card…"
     } else {
-        document.title = "PIV PIN · GSC 384"
+        document.title = "PIV PIN · Latch"
         element("#approval").hidden = false
-        element("#client").textContent = message.client + " requested a signature. GSC 384 cannot verify its purpose. Sign only if you started the request."
+        element("#client").textContent = message.client + " requested a signature. Latch cannot verify its purpose. Sign only if you started the request."
         element("#approval ul").replaceChildren()
         showKey(message.label)
         element("#attempts").textContent = message.attempts < 0 ? "" : "Attempts left: " + String(message.attempts)

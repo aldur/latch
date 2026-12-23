@@ -1,5 +1,5 @@
 {
-  description = "GSC 384 build and test environment";
+  description = "Latch build and test environment";
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs =
@@ -23,8 +23,8 @@
               zip
               unzip
             ];
-            GSC_AGENT = agent;
-            GSC_AGENT_VERSION = agent.version;
+            LATCH_AGENT = agent;
+            LATCH_AGENT_VERSION = agent.version;
             GSC_CLIENT = pkgs.fetchurl {
               url = "https://github.com/${repo}/releases/download/${version}/google-smart-card-client-library.js";
               sha256 = connector.clientSha256;

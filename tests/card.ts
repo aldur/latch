@@ -63,7 +63,7 @@ function attest(pair: ReturnType<typeof key>, policy: number[]) {
 function simulateCard() {
     const selected = key()
     const slots = new Map([[0x1e, key()], [0x20, selected]])
-    const challenge = Buffer.from("GSC 384 test")
+    const challenge = Buffer.from("Latch test")
     const signed: number[] = []
     const objects = new Set<number>()
     const card = {

@@ -17,7 +17,7 @@ let
     ;
 in
 pkgs.stdenvNoCC.mkDerivation {
-  pname = "gsc-384-agent";
+  pname = "latch-agent";
   inherit version src;
   nativeBuildInputs = [
     pkgs.go

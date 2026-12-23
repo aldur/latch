@@ -30,7 +30,7 @@ export class Connector {
 
     private open() {
         const { PcscLiteClient, PcscLiteCommon } = GoogleSmartCard
-        const channel = this.channel = new PcscLiteClient.Context("GSC 384", PcscLiteCommon.Constants.SERVER_OFFICIAL_APP_ID)
+        const channel = this.channel = new PcscLiteClient.Context("Latch", PcscLiteCommon.Constants.SERVER_OFFICIAL_APP_ID)
         return new Promise<API>((resolve, reject) => {
             channel.addOnInitializedCallback(resolve)
             channel.addOnDisposeCallback(() => {

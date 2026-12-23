@@ -1,10 +1,14 @@
 name: Upload extension
 description: Upload the extension to servers with the v3 artifact API.
+inputs:
+  artifact:
+    description: ZIP filename without the extension
+    required: true
 runs:
   using: composite
   steps:
     - uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf # v3.2.2
       with:
-        name: gsc-384
-        path: gsc-384.zip
+        name: ${{ inputs.artifact }}
+        path: ${{ inputs.artifact }}.zip
         if-no-files-found: error

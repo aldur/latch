@@ -50,14 +50,14 @@ async function start(dir: string, app: string, ...peers: string[]) {
 }
 
 export async function openPackage() {
-    const dir = mkdtempSync(join(tmpdir(), "gsc-"))
-    execFileSync("unzip", ["-q", "gsc-384.zip", "-d", dir])
+    const dir = mkdtempSync(join(tmpdir(), "latch-"))
+    execFileSync("unzip", ["-q", "latch.zip", "-d", dir])
     const { agent, popup } = await start(dir, dir)
     return { agent, page: await popup() }
 }
 
 export async function launch(preselect = true) {
-    const dir = mkdtempSync(join(tmpdir(), "gsc-"))
+    const dir = mkdtempSync(join(tmpdir(), "latch-"))
     const app = join(dir, "agent")
     const peer = join(dir, "client")
     const reader = join(dir, "reader")
