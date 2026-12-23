@@ -72,6 +72,7 @@ function simulateCard() {
         malformed: false, verified: false, held: false, connects: 0,
         readers: ["YubiKey"], connectedTo: "",
         removed: false, failReset: false, failEnd: false,
+        onBegin: undefined as (() => Promise<void>) | undefined,
         waiting: undefined as PromiseWithResolvers<undefined> | undefined,
         touch: undefined as PromiseWithResolvers<undefined> | undefined,
     }
@@ -161,7 +162,7 @@ export async function connectReader(fixture: Page) {
     const { card, transmit } = simulation
     await fixture.exposeFunction("transmit", transmit)
     await fixture.exposeFunction("readers", () => card.readers)
-    await fixture.exposeFunction("operation", (op: string, value: number, reader: string) => {
+    await fixture.exposeFunction("operation", async (op: string, value: number, reader: string) => {
         switch (op) {
             case "SCardConnect":
                 assert.equal(value, 2)
@@ -175,6 +176,7 @@ export async function connectReader(fixture: Page) {
                 }
                 assert.equal(card.held, false)
                 card.held = true
+                await card.onBegin?.()
                 break
             case "SCardEndTransaction":
                 assert(card.held)

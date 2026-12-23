@@ -57,6 +57,82 @@ test("only selected keys are listed and available to authorized clients", async 
     assert.deepEqual(await request(client, agent, [13, 0]), [5])
 })
 
+test("mutated SSH requests cannot sign with a selected key", async () => {
+    const { card, signed, state, client, agent } = await launch()
+    card.verified = true
+    let seed = 0x3842026
+    function random(limit: number) {
+        seed ^= seed << 13
+        seed ^= seed >>> 17
+        seed ^= seed << 5
+        return (seed >>> 0) % limit
+    }
+    const original = Uint8Array.from(state.packet)
+    const keyLength = new DataView(original.buffer).getUint32(1)
+    for (let i = 0; i < 240; i++) {
+        let packet = Uint8Array.from(original)
+        switch (i % 4) {
+            case 0:
+                packet[5 + random(keyLength)] ^= 1 << random(8)
+                break
+            case 1:
+                packet[random(5)] ^= 1 << random(8)
+                break
+            case 2:
+                packet = packet.subarray(0, random(5 + keyLength))
+                break
+            default:
+                packet[packet.length - 1] = 1 + random(255)
+        }
+        const reply = await request(client, agent, [...packet])
+        assert.deepEqual(reply, [5], `seed 0x3842026, case ${String(i)}`)
+        assert.equal(signed.length, 0, `case ${String(i)}`)
+    }
+    assert.equal(card.attempts, 0)
+    assert.equal(card.held, false)
+    assert.equal((await request(client, agent, [11]))[0], 12)
+})
+
+test("mutated card certificates leave the next request usable", async () => {
+    const { card, slots, selected, state, client, agent, signed } = await launch()
+    card.verified = true
+    let seed = 0x952026
+    function random(limit: number) {
+        seed ^= seed << 13
+        seed ^= seed >>> 17
+        seed ^= seed << 5
+        return (seed >>> 0) % limit
+    }
+    for (let i = 0; i < 96; i++) {
+        const source = selected.certificate
+        let certificate: Buffer
+        switch (i % 4) {
+            case 0:
+                certificate = Buffer.from(source)
+                certificate[random(certificate.length)] ^= 1 << random(8)
+                break
+            case 1:
+                certificate = source.subarray(0, random(source.length))
+                break
+            case 2:
+                certificate = Buffer.concat([source, Buffer.alloc(random(64), 0xff)])
+                break
+            default:
+                certificate = Buffer.alloc(random(512), 0xff)
+        }
+        slots.set(0x20, { ...selected, certificate: Buffer.from(certificate) })
+        const reply = await request(client, agent, [11])
+        assert([5, 12].includes(reply[0]), `case ${String(i)}`)
+        assert.equal(signed.length, 0)
+        if (i % 16 === 15) {
+            slots.set(0x20, selected)
+            assert.deepEqual((await request(client, agent, [11])).slice(0, 5), [12, 0, 0, 0, 2])
+        }
+    }
+    slots.set(0x20, selected)
+    assert.equal((await request(client, agent, state.packet))[0], 14)
+})
+
 test("recheck the selected key after PIN entry before sending the PIN", async () => {
     const { card, slots, prompt } = await launch()
     const result = await prompt("654321", "Unable to sign", undefined, () => { slots.set(0x20, key()) })
@@ -154,6 +230,10 @@ test("revocation during touch discards the signature and resets the card", async
     const { card, selected, state, client, agent, worker, setup, prompt, select, unlock, expectLocked } = await launch()
 
     const fingerprint = createHash("sha256").update(selected.blob).digest("base64").replace(/=+$/, "")
+    async function resetDuringTouch(page: Page) {
+        await page.getByRole("button", { name: "Reset card" }).click()
+        await page.getByText("Resetting card…").waitFor()
+    }
     async function revokeDuringTouch(revoke: (settings: Page) => Promise<void>) {
         await unlock()
         const settings = await setup()
@@ -175,9 +255,9 @@ test("revocation during touch discards the signature and resets the card", async
         const notification = await lastNotice(worker)
         assert.match(notification.title, /Secure Shell.*Waiting for YubiKey touch/)
         assert.equal(notification.message, "PIV 95 · SHA256:" + fingerprint)
-        await settings.getByRole("button", { name: "Reset card" }).click()
-        await settings.getByText("Card reset requested.").waitFor()
+        await resetDuringTouch(settings)
     })
+    await settings.getByText("Card reset requested.").waitFor()
     await settings.close()
     assert.deepEqual([...await prompt("close")], [5])
     settings = await revokeDuringTouch(page => select(page, "95", false))
@@ -192,6 +272,11 @@ test("revocation during touch discards the signature and resets the card", async
     await select(settings, "95", true)
     await settings.close()
     await expectLocked()
+
+    card.failReset = true
+    settings = await revokeDuringTouch(resetDuringTouch)
+    await settings.getByText("Could not reset the YubiKey.").waitFor()
+    assert(card.verified)
 })
 
 test("verification loss and failed transactions require a new PIN", async () => {
@@ -257,13 +342,17 @@ test("a missing reader or failed metadata read ends the session", async () => {
     await expectLocked()
 })
 
+function lockScreen(worker: Worker) {
+    return worker.evaluate(() => {
+        (globalThis as typeof globalThis & { lock: (state: string) => void }).lock("locked")
+    })
+}
+
 test("screen lock resets the card and restart preserves selections", async () => {
     const { ctx, client, agent, worker, unlock, expectLocked } = await launch()
     const keys = await request(client, agent, [11])
     await unlock()
-    await worker.evaluate(() => {
-        (globalThis as typeof globalThis & { lock: (state: string) => void }).lock("locked")
-    })
+    await lockScreen(worker)
     await expectLocked()
     const cdp = await ctx.newCDPSession(client)
     const running = Promise.withResolvers<string>()
@@ -462,6 +551,44 @@ test("an OTP followed by Enter does not spend a PIN attempt", async () => {
     assert.equal(card.tries, 3)
     await page.close()
     assert.deepEqual(await response, [5])
+})
+
+test("screen lock during transaction start resets the card before disconnect", async () => {
+    const { card, state, worker, agent, client, unlock } = await launch()
+    await unlock()
+    card.onBegin = () => lockScreen(worker)
+    assert.deepEqual(await request(client, agent, state.packet), [5])
+    assert.equal(card.verified, false)
+    assert.equal(card.held, false)
+})
+
+test("a missing reader reply times out and its late completion is ignored", async () => {
+    const { worker, client, agent, unlock } = await launch()
+    await worker.evaluate(() => {
+        const api = GoogleSmartCard.PcscLiteClient.API.prototype
+        const readers = Object.getOwnPropertyDescriptor(api, "SCardListReaders")
+        if (!readers) throw Error("Missing reader API.")
+        const held = Promise.withResolvers<never>()
+        const timer = globalThis.setTimeout
+        let expire: () => void
+        Object.assign(globalThis, {
+            setTimeout(fn: () => void, delay: number, ...args: unknown[]) {
+                if (delay === 75_000) expire = fn
+                return timer(fn, delay, ...args)
+            },
+            release: () => { held.reject(Error("Late reader reply")) },
+        })
+        api.SCardListReaders = () => {
+            Object.defineProperty(api, "SCardListReaders", readers)
+            globalThis.setTimeout = timer
+            expire()
+            return held.promise
+        }
+    })
+    assert.deepEqual(await request(client, agent, [11]), [5])
+    assert.equal((await request(client, agent, [11]))[0], 12)
+    await worker.evaluate(() => { (globalThis as typeof globalThis & { release: () => void }).release() })
+    await unlock()
 })
 
 test("a failed Wasm start or panic allows the next request", async () => {

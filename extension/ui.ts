@@ -37,7 +37,7 @@ function showKey(key: Label | Choice) {
     element("section:not([hidden]) ul").append(item)
 }
 
-type State = { error: string } | { keys: Choice[] } | { reset: true }
+type State = { error: string } | { keys: Choice[] } | { reset: boolean }
     | { label: Label, attempts: number, client: string, wrong: boolean }
 const port = chrome.runtime.connect()
 const statusLine = element("#status")
@@ -61,7 +61,7 @@ port.onMessage.addListener((message: State) => {
         statusLine.textContent = message.keys.length ? "" : "No supported PIV certificates."
         message.keys.forEach(showKey)
     } else if ("reset" in message) {
-        statusLine.textContent = "Card reset requested."
+        statusLine.textContent = message.reset ? "Card reset requested." : "Resetting card…"
     } else {
         document.title = "PIV PIN · GSC 384"
         element("#approval").hidden = false

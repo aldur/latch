@@ -10,12 +10,19 @@ function reason(error: unknown) {
     return error instanceof Error ? error.message : "The request failed."
 }
 
+function resetFailed() {
+    void chrome.notifications.create("reset", {
+        type: "basic", iconUrl: "icon.png", title: "Could not reset the YubiKey.",
+        message: "Unplug the YubiKey to end the session.",
+    }).catch(() => undefined)
+}
+
 void chrome.notifications.clear(notice)
 chrome.storage.local.onChanged.addListener(changes => {
-    if (Object.values(changes).some(change => change.oldValue === true)) void agent.reset().catch(() => undefined)
+    if (Object.values(changes).some(change => change.oldValue === true)) void agent.reset().catch(resetFailed)
 })
 chrome.idle.onStateChanged.addListener(state => {
-    if (state === "locked") void agent.reset().catch(() => undefined)
+    if (state === "locked") void agent.reset().catch(resetFailed)
 })
 
 function toolbar(port: chrome.runtime.Port) {
@@ -28,9 +35,17 @@ function toolbar(port: chrome.runtime.Port) {
     }
     port.onDisconnect.addListener(() => { connection.abort() })
     port.onMessage.addListener(message => {
-        if (message === "reset") void agent.reset().then(() => { send({ reset: true }) }, failed)
+        if (message !== "reset") return
+        const result = agent.reset()
+        send({ reset: false })
+        void result.then(() => { send({ reset: true }) }, (error: unknown) => {
+            if (connection.signal.aborted) resetFailed()
+            else failed(error)
+        })
     })
-    void agent.discover(connection.signal).then(keys => { send({ keys }) }, failed)
+    void agent.discover(connection.signal).then(keys => { send({ keys }) }, (error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) failed(error)
+    })
 }
 
 let popup: { url: string, attach: (port: chrome.runtime.Port) => void } | undefined
