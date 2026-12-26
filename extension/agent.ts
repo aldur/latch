@@ -109,7 +109,8 @@ export async function reset() {
     if (active?.resetResult) return active.resetResult.promise
     if (closing) return closing
     if (!active) return close()
-    const result = active.resetResult = Promise.withResolvers<undefined>()
+    const result = Promise.withResolvers<undefined>()
+    active.resetResult = result
     active.abort()
     return result.promise
 }

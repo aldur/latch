@@ -60,6 +60,17 @@ export default defineConfig(
             "@stylistic/indent": ["error", 4],
             "curly": ["error", "multi-line"],
 
+            "array-callback-return": "error",
+            "no-constructor-return": "error",
+            "no-duplicate-imports": "error",
+            "no-multi-assign": "error",
+            "no-promise-executor-return": "error",
+            "no-template-curly-in-string": "error",
+            "no-unmodified-loop-condition": "error",
+            "no-unreachable-loop": "error",
+            "@typescript-eslint/no-import-type-side-effects": "error",
+            "no-unused-private-class-members": "off",
+            "@typescript-eslint/no-unused-private-class-members": "error",
             "eqeqeq": "error",
             "no-self-compare": "error",
         }

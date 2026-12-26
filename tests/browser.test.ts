@@ -131,12 +131,11 @@ test("mutated card certificates leave the next request usable", async () => {
         const reply = await request(client, agent, [11])
         assert([5, 12].includes(reply[0]), `case ${String(i)}`)
         assert.equal(signed.length, 0)
+        slots.set(0x20, selected)
         if (i % 16 === 15) {
-            slots.set(0x20, selected)
             assert.deepEqual((await request(client, agent, [11])).slice(0, 5), [12, 0, 0, 0, 2])
         }
     }
-    slots.set(0x20, selected)
     assert.equal((await request(client, agent, state.packet))[0], 14)
 })
 
@@ -234,7 +233,7 @@ test("PIN Always asks for each signature even on a verified card", async () => {
 })
 
 test("revocation during touch discards the signature and resets the card", async () => {
-    const { card, selected, state, client, agent, worker, setup, prompt, select, unlock, expectLocked } = await launch()
+    const { card, selected, state, client, agent, worker, setup, select, unlock, expectLocked } = await launch()
 
     const fingerprint = createHash("sha256").update(selected.blob).digest("base64").replace(/=+$/, "")
     async function resetDuringTouch(page: Page) {
@@ -252,7 +251,8 @@ test("revocation during touch discards the signature and resets the card", async
         card.touch.resolve(undefined)
         assert.deepEqual(await signing, [5])
         assert.deepEqual(await settings.evaluate(() => chrome.notifications.getAll()), {})
-        card.waiting = card.touch = undefined
+        card.waiting = undefined
+        card.touch = undefined
         return settings
     }
     let settings = await revokeDuringTouch(async settings => {
@@ -266,7 +266,7 @@ test("revocation during touch discards the signature and resets the card", async
     })
     await settings.getByText("Card reset requested.").waitFor()
     await settings.close()
-    assert.deepEqual([...await prompt("close")], [5])
+    await expectLocked()
     settings = await revokeDuringTouch(page => select(page, "95", false))
     assert.deepEqual(await request(client, agent, state.packet), [5])
     await select(settings, "95", true)
@@ -448,7 +448,7 @@ test("malformed card replies fail before verification", async () => {
     card.malformed = false
     assert.equal(card.attempts, prior)
     card.validPin = "313233343536ffff"
-    card.metadata = card.attestation = false
+    card.attestation = false
     card.serial = 0
     assert.equal((await prompt("123456"))[0], 14)
     assert.equal(card.attempts - prior, 1)

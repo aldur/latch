@@ -200,7 +200,8 @@ export async function connectReader(fixture: Page) {
         return true
     })
     await fixture.evaluate(() => {
-        interface Call { type: string, data: { request_id: number, payload: { function_name: string, arguments: [number, number, number[]] } } }
+        type Method = keyof GoogleSmartCard.PcscLiteClient.API
+        interface Call { type: string, data: { request_id: number, payload: { function_name: Method, arguments: [number, number, number[]] } } }
         const card = window as Window & typeof globalThis & {
             transmit: (c: number[]) => Promise<number[]>
             operation: (op: string, value: number, reader: string) => Promise<boolean>
@@ -215,25 +216,19 @@ export async function connectReader(fixture: Page) {
                 const { function_name: name, arguments: args } = data.payload
                 const value = name === "SCardConnect" ? Number(args[2]) : args[1]
                 const ok = card.operation(name, value, String(args[1]))
-                if (data.payload.function_name === "SCardTransmit" && data.payload.arguments[2][1] === 0xf7 &&
-                    sessionStorage.getItem("failMetadata")) {
-                    port.postMessage({ type: "pcsc_lite_function_call::response",
-                        data: { request_id: data.request_id, payload: [-2146434967] } })
-                    return
-                }
-                const calls: Record<string, () => unknown[] | Promise<unknown[]>> = {
+                const fail = name === "SCardTransmit" && args[2][1] === 0xf7 && sessionStorage.getItem("failMetadata")
+                const calls: Record<Method, () => unknown[] | Promise<unknown[]>> = {
                     SCardEstablishContext: () => [1],
-                    SCardIsValidContext: () => [],
                     SCardListReaders: async () => [await card.readers()],
                     SCardConnect: () => [2, 2],
-                    SCardTransmit: async () => [{}, await card.transmit(data.payload.arguments[2])],
+                    SCardTransmit: async () => [{}, await card.transmit(args[2])],
                     SCardBeginTransaction: () => [],
                     SCardEndTransaction: () => [],
                     SCardDisconnect: () => [],
                     SCardReleaseContext: () => [],
                 }
                 void ok.then(async success => {
-                    const payload = success ? [0, ...await calls[name]()] : [-2146434967]
+                    const payload = success && !fail ? [0, ...await calls[name]()] : [-2146434967]
                     port.postMessage({ type: "pcsc_lite_function_call::response", data: { request_id: data.request_id, payload } })
                 })
             })

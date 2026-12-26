@@ -24,13 +24,15 @@ export class Connector {
 
     close() {
         const channel = this.channel
-        this.channel = this.api = undefined
+        this.channel = undefined
+        this.api = undefined
         channel?.dispose()
     }
 
     private open() {
         const { PcscLiteClient, PcscLiteCommon } = GoogleSmartCard
-        const channel = this.channel = new PcscLiteClient.Context("Latch", PcscLiteCommon.Constants.SERVER_OFFICIAL_APP_ID)
+        const channel = new PcscLiteClient.Context("Latch", PcscLiteCommon.Constants.SERVER_OFFICIAL_APP_ID)
+        this.channel = channel
         return new Promise<API>((resolve, reject) => {
             channel.addOnInitializedCallback(resolve)
             channel.addOnDisposeCallback(() => {
