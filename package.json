@@ -5,6 +5,7 @@
   "packageManager": "pnpm@10.34.10+sha512.d3f54fd81d194586d220d5aeb3989e627aa3cd0ad8a26162bae2a4a6e0a4178d5e99056d8d33f63034b0633da942c7f59f843baba3716a9837a826c9aaa01e4a",
   "scripts": {
     "lint": "tsc --noEmit && eslint . --max-warnings 0",
+    "coverage": "pnpm run build && LATCH_COVERAGE=1 vitest run tests/browser.test.ts --testTimeout=45000",
     "build": "tsc -p tsconfig.build.json && node build.ts",
     "test": "pnpm run build && vitest run --testTimeout=45000"
   },
@@ -14,9 +15,11 @@
     "@peculiar/asn1-x509": "3.2.0",
     "@stylistic/eslint-plugin": "6.1.0",
     "@types/chrome": "0.3.10",
+    "@types/istanbul-lib-instrument": "1.7.8",
     "@types/node": "24.19.5",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
+    "istanbul-lib-instrument": "6.0.3",
     "playwright-core": "1.66.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.77.0",

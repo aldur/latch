@@ -20,6 +20,7 @@
               corepack
               gawk
               jq
+              tlaplus
               zip
               unzip
             ];

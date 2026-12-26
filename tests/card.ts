@@ -83,7 +83,7 @@ function simulateCard() {
     }
     let rest = Buffer.alloc(0)
     let chain = Buffer.alloc(0)
-    async function transmit(command: number[]) {
+    function transmit(command: number[]) {
         const c = Buffer.from(command)
         let data = Buffer.alloc(0)
         switch (c[1]) {
@@ -138,10 +138,6 @@ function simulateCard() {
                     data = tlv(0x7c, tlv(0x82, sign(card.rsaHash, challenge, privateKey)))
                     break
                 }
-                if (card.waiting && card.touch) {
-                    card.waiting.resolve(undefined)
-                    await card.touch.promise
-                }
                 signed.push(c[3])
                 assert.equal(c[2], 0x14)
                 assert.deepEqual(c.subarray(11, 59), createHash("sha384").update(challenge).digest())
@@ -162,7 +158,7 @@ export async function connectReader(fixture: Page) {
     const { card, transmit } = simulation
     await fixture.exposeFunction("transmit", transmit)
     await fixture.exposeFunction("readers", () => card.readers)
-    await fixture.exposeFunction("operation", async (op: string, value: number, reader: string) => {
+    await fixture.exposeFunction("operation", async (op: string, value: number, reader: string, instruction?: number) => {
         switch (op) {
             case "SCardConnect":
                 assert.equal(value, 2)
@@ -195,7 +191,16 @@ export async function connectReader(fixture: Page) {
                     card.resets++
                 }
                 break
-            case "SCardTransmit": assert(card.held)
+            case "SCardTransmit":
+                assert(card.held)
+                if (instruction === 0x87 && card.waiting && card.touch) {
+                    card.waiting.resolve(undefined)
+                    await card.touch.promise
+                    if (card.removed) {
+                        card.verified = false
+                        return false
+                    }
+                }
         }
         return true
     })
@@ -204,10 +209,11 @@ export async function connectReader(fixture: Page) {
         interface Call { type: string, data: { request_id: number, payload: { function_name: Method, arguments: [number, number, number[]] } } }
         const card = window as Window & typeof globalThis & {
             transmit: (c: number[]) => Promise<number[]>
-            operation: (op: string, value: number, reader: string) => Promise<boolean>
+            operation: (op: string, value: number, reader: string, instruction?: number) => Promise<boolean>
             readers: () => Promise<string[]>
         }
         chrome.runtime.onConnectExternal.addListener(port => {
+            window.addEventListener("disconnectReader", () => { port.disconnect() }, { once: true })
             port.onMessage.addListener(({ type, data }: Call) => {
                 if (type === "ping") {
                     port.postMessage({ type: "pong", data: { channel_id: 1 } })
@@ -215,7 +221,7 @@ export async function connectReader(fixture: Page) {
                 }
                 const { function_name: name, arguments: args } = data.payload
                 const value = name === "SCardConnect" ? Number(args[2]) : args[1]
-                const ok = card.operation(name, value, String(args[1]))
+                const ok = card.operation(name, value, String(args[1]), name === "SCardTransmit" ? args[2][1] : undefined)
                 const fail = name === "SCardTransmit" && args[2][1] === 0xf7 && sessionStorage.getItem("failMetadata")
                 const calls: Record<Method, () => unknown[] | Promise<unknown[]>> = {
                     SCardEstablishContext: () => [1],

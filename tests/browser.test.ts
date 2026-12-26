@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
 import { createHash, verify } from "node:crypto"
-import { expect, test } from "vitest"
-import type { Page, Worker } from "playwright-core"
+import { afterAll, expect, test } from "vitest"
+import type { BrowserContext, Page, Worker } from "playwright-core"
 import { launch, none, openPackage, request } from "./browser.js"
 import { key, read, rsaKey } from "./card.js"
+import { report } from "./coverage.js"
+
+if (process.env.LATCH_COVERAGE) afterAll(report)
 
 function lastNotice(worker: Worker) {
     return worker.evaluate(() => (globalThis as typeof globalThis & {
@@ -30,10 +33,142 @@ test("the release ZIP starts without Smart Card Connector and keeps the PIN form
     assert.equal(await page.locator("body > input").inputValue(), "--ssh-agent=" + agent)
 })
 
+async function openRelay(client: Page, agent: string) {
+    const relay = await client.evaluateHandle(app => {
+        const port = chrome.runtime.connect(app)
+        function send(data: number[]) {
+            port.postMessage({ type: "auth-agent@openssh.com", data })
+        }
+        function exchange(data: number[]) {
+            return new Promise<number[]>((resolve, reject) => {
+                function disconnected() {
+                    reject(Error(chrome.runtime.lastError?.message ?? "Disconnected"))
+                }
+                function receive(reply: { data: number[] }) {
+                    port.onMessage.removeListener(receive)
+                    port.onDisconnect.removeListener(disconnected)
+                    resolve(reply.data)
+                }
+                port.onMessage.addListener(receive)
+                port.onDisconnect.addListener(disconnected)
+                send(data)
+            })
+        }
+        return { send, exchange, disconnect: () => { port.disconnect() } }
+    }, agent)
+    assert.deepEqual(await relay.evaluate(r => r.exchange([0])), [5])
+    return relay
+}
+
+test("the relay lists keys and signs twice on the same port", async () => {
+    const { client, agent, ctx, state, card, signed } = await launch()
+    const relay = await openRelay(client, agent)
+    const keys = await relay.evaluate(r => r.exchange([11]))
+    assert.deepEqual(keys.slice(0, 5), [12, 0, 0, 0, 2])
+    const opened = ctx.waitForEvent("page")
+    const first = relay.evaluate((r, packet) => r.exchange(packet), state.packet)
+    const page = await opened
+    await page.bringToFront()
+    await page.fill("#pin", "654321")
+    await page.getByRole("button", { name: "Sign", exact: true }).click()
+    assert.equal((await first)[0], 14)
+    const second = await relay.evaluate((r, packet) => r.exchange(packet), state.packet)
+    assert.equal(second[0], 14)
+    await relay.evaluate(r => { r.disconnect() })
+    assert.deepEqual(signed, [0x95, 0x95])
+    assert.equal(card.attempts, 1)
+})
+
+test("disconnecting the relay cancels an open PIN prompt", async () => {
+    const { client, agent, ctx, state, card, signed, worker, unlock } = await launch()
+    const relay = await openRelay(client, agent)
+    const opened = ctx.waitForEvent("page")
+    await relay.evaluate((r, packet) => { r.send(packet) }, state.packet)
+    const page = await opened
+    await page.locator("#pin").waitFor()
+    const closed = page.waitForEvent("close")
+    await relay.evaluate(r => { r.disconnect() })
+    await closed
+    await expect.poll(() => worker.evaluate(() => chrome.notifications.getAll())).toEqual({})
+    assert.equal(card.attempts, 0)
+    assert.deepEqual(signed, [])
+    assert.equal(card.held, false)
+    await unlock()
+})
+
+test("the relay can retry a failed signature on the same port", async () => {
+    const { client, agent, card, state, signed } = await launch()
+    const relay = await openRelay(client, agent)
+    card.verified = true
+    const invalid = [...state.packet]
+    invalid[invalid.length - 1] = 1
+    assert.deepEqual(await relay.evaluate((r, packet) => r.exchange(packet), invalid), [5])
+    const reply = await relay.evaluate((r, packet) => r.exchange(packet), state.packet)
+    assert.equal(reply[0], 14)
+    assert.deepEqual(signed, [0x95])
+    await relay.evaluate(r => { r.disconnect() })
+})
+
+test.each(["screen lock", "worker stop", "connector disconnect"])("%s during PIN entry", async event => {
+    const { client, agent, ctx, state, card, signed, worker, fixture, unlock } = await launch()
+    const opened = ctx.waitForEvent("page")
+    const response = request(client, agent, state.packet)
+    const page = await opened
+    await page.locator("#pin").waitFor()
+    const closed = event === "connector disconnect" ? undefined : page.waitForEvent("close")
+    if (event === "worker stop") {
+        const disconnected = assert.rejects(response, /Disconnected/)
+        await stopWorker(ctx, client, worker)
+        await disconnected
+    } else {
+        const resets = card.resets
+        if (event === "screen lock") await lockScreen(worker)
+        else await fixture.evaluate(() => { window.dispatchEvent(new Event("disconnectReader")) })
+        assert.deepEqual(await response, [5])
+        if (event === "screen lock") assert.equal(card.resets, resets + 1)
+    }
+    if (closed) await closed
+    else {
+        await page.getByText("Check Smart Card Connector and its permissions.").waitFor()
+        assert.equal(await page.locator("#pin").isVisible(), false)
+        await page.close()
+    }
+    assert.equal(card.attempts, 0)
+    assert.deepEqual(signed, [])
+    await unlock()
+})
+
+test("removing the card during touch releases the transaction", async () => {
+    const { card, signed, signDuringTouch, unlock } = await launch()
+    card.verified = true
+    const response = await signDuringTouch(() => { card.removed = true })
+    assert.deepEqual(response, [5])
+    assert.deepEqual(signed, [])
+    assert.equal(card.held, false)
+    card.removed = false
+    await unlock()
+})
+
+test("two resets during touch share one card reset", async () => {
+    const { card, signDuringTouch, setup, unlock } = await launch()
+    await unlock()
+    const settings = [await setup(), await setup()]
+    const resets = card.resets
+    const response = await signDuringTouch(async () => {
+        for (const page of settings) {
+            await page.getByRole("button", { name: "Reset card" }).click()
+            await page.getByText("Resetting card…").waitFor()
+        }
+    })
+    assert.deepEqual(response, [5])
+    for (const page of settings) await page.getByText("Card reset requested.").waitFor()
+    assert.equal(card.resets, resets + 1)
+    assert.equal(card.verified, false)
+})
+
 test("only selected keys are listed and available to authorized clients", async () => {
     const { card, selected, objects, state, ctx, client, agent, fixture, setup, select } = await launch(false)
     await assert.rejects(request(fixture, agent, [11]))
-    assert.deepEqual(await request(client, agent, [0]), [5])
     const count = ctx.pages().length
     assert.deepEqual(await request(client, agent, [11]), none)
     assert.deepEqual(await request(client, agent, state.packet), [5])
@@ -233,7 +368,7 @@ test("PIN Always asks for each signature even on a verified card", async () => {
 })
 
 test("revocation during touch discards the signature and resets the card", async () => {
-    const { card, selected, state, client, agent, worker, setup, select, unlock, expectLocked } = await launch()
+    const { card, selected, state, client, agent, worker, setup, select, signDuringTouch, unlock, expectLocked } = await launch()
 
     const fingerprint = createHash("sha256").update(selected.blob).digest("base64").replace(/=+$/, "")
     async function resetDuringTouch(page: Page) {
@@ -243,16 +378,8 @@ test("revocation during touch discards the signature and resets the card", async
     async function revokeDuringTouch(revoke: (settings: Page) => Promise<void>) {
         await unlock()
         const settings = await setup()
-        card.waiting = Promise.withResolvers<undefined>()
-        card.touch = Promise.withResolvers<undefined>()
-        const signing = request(client, agent, state.packet)
-        await card.waiting.promise
-        await revoke(settings)
-        card.touch.resolve(undefined)
-        assert.deepEqual(await signing, [5])
+        assert.deepEqual(await signDuringTouch(() => revoke(settings)), [5])
         assert.deepEqual(await settings.evaluate(() => chrome.notifications.getAll()), {})
-        card.waiting = undefined
-        card.touch = undefined
         return settings
     }
     let settings = await revokeDuringTouch(async settings => {
@@ -355,12 +482,7 @@ function lockScreen(worker: Worker) {
     })
 }
 
-test("screen lock resets the card and restart preserves selections", async () => {
-    const { ctx, client, agent, worker, unlock, expectLocked } = await launch()
-    const keys = await request(client, agent, [11])
-    await unlock()
-    await lockScreen(worker)
-    await expectLocked()
+async function stopWorker(ctx: BrowserContext, client: Page, worker: Worker) {
     const cdp = await ctx.newCDPSession(client)
     const running = Promise.withResolvers<string>()
     cdp.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
@@ -370,6 +492,15 @@ test("screen lock resets the card and restart preserves selections", async () =>
     await cdp.send("ServiceWorker.enable")
     await cdp.send("ServiceWorker.stopWorker", { versionId: await running.promise })
     await cdp.detach()
+}
+
+test("screen lock resets the card and restart preserves selections", async () => {
+    const { ctx, client, agent, worker, unlock, expectLocked } = await launch()
+    const keys = await request(client, agent, [11])
+    await unlock()
+    await lockScreen(worker)
+    await expectLocked()
+    await stopWorker(ctx, client, worker)
     assert.deepEqual(await request(client, agent, [11]), keys)
     await expectLocked()
 })

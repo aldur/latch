@@ -83,7 +83,7 @@ policy. This can require a key generated on the card.
 
 **Build locally.** On Linux with Nix, run `nix develop -c bash ci.sh`.
 This builds `latch.zip` and tests the extension in Chromium with a
-simulated card.
+simulated card. See [test scope and hardware checks](tests/README.md).
 
 **Verify a download.** Extract the artifact from a tagged GitHub Actions
 build. The inner ZIP name includes the version, commit and run number.

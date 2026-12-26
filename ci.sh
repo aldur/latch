@@ -28,6 +28,9 @@ if [[ ${GITHUB_EVENT_NAME:-} == schedule || ${GITHUB_EVENT_NAME:-} == workflow_d
 fi
 
 pnpm run lint
+states=$(mktemp -d)
+trap 'rm -rf "$states"' EXIT
+tlc -workers 1 -metadir "$states" model/Relay.tla
 bash store.sh
 
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then

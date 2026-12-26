@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { onTestFinished } from "vitest"
 import { chromium, type Page } from "playwright-core"
 import { connectReader, field } from "./card.js"
+import { instrument, snapshot, track } from "./coverage.js"
 
 function id(path: string) {
     return createHash("sha256").update(path).digest("hex").slice(0, 32)
@@ -33,13 +34,19 @@ async function start(dir: string, app: string, ...peers: string[]) {
         channel: "chromium", executablePath: process.env.CHROMIUM,
         args: ["--disable-extensions-except=" + paths, "--load-extension=" + paths],
     })
+    const coverage = process.env.LATCH_COVERAGE && peers.length > 0
+    if (coverage) track(ctx)
     onTestFinished(async () => {
-        await ctx.close()
-        rmSync(dir, { recursive: true, force: true })
+        try {
+            if (coverage) await snapshot(ctx)
+        } finally {
+            await ctx.close()
+            rmSync(dir, { recursive: true, force: true })
+        }
     })
     ctx.setDefaultTimeout(5000)
     const agent = id(app)
-    const worker = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent("serviceworker")
+    const worker = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent("serviceworker", { timeout: 15_000 })
     assert.equal(worker.url(), "chrome-extension://" + agent + "/worker.js")
     async function popup() {
         const page = await ctx.newPage()
@@ -62,6 +69,7 @@ export async function launch(preselect = true) {
     const peer = join(dir, "client")
     const reader = join(dir, "reader")
     cpSync("dist", app, { recursive: true })
+    if (process.env.LATCH_COVERAGE) instrument(app)
     for (const path of [peer, reader]) {
         mkdirSync(path)
         writeFileSync(join(path, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Fixture", version: "1" }))
@@ -142,6 +150,21 @@ export async function launch(preselect = true) {
         }
         return Buffer.from(result)
     }
+    async function signDuringTouch(action: () => void | Promise<void>) {
+        card.waiting = Promise.withResolvers<undefined>()
+        card.touch = Promise.withResolvers<undefined>()
+        const response = request(client, agent, state.packet)
+        await card.waiting.promise
+        try {
+            await action()
+        } finally {
+            card.touch.resolve(undefined)
+        }
+        const reply = await response
+        card.waiting = undefined
+        card.touch = undefined
+        return reply
+    }
     async function unlock() {
         assert.equal((await prompt("654321"))[0], 14)
     }
@@ -152,6 +175,6 @@ export async function launch(preselect = true) {
     }
     return {
         ...readerFixture, state, ctx, client, agent, worker, fixture, popup, setup, prompt, select,
-        signRequest, unlock, expectLocked,
+        signRequest, signDuringTouch, unlock, expectLocked,
     }
 }
