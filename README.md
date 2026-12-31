@@ -1,5 +1,7 @@
 # Latch
 
+[![Available in the Chrome Web Store][badge]][cws]
+
 Latch is an experimental SSH agent for ChromeOS Terminal and Secure Shell.
 It lets you choose which PIV keys SSH can use. No Linux guest is required.
 
@@ -136,6 +138,8 @@ The agent is a command with an internal PIV package. We compile the
 filters slots, identifies the selected key and marks touch notifications.
 Upstream handles PIN policy, retries, touch reminders and card transactions.
 
+[badge]:
+https://github.com/user-attachments/assets/a8c874e1-f8ba-4619-8c47-716457efee2b
 [demo]:
 https://github.com/user-attachments/assets/5b347e4b-a287-4a2c-a20b-1edb0ab1f51a
 [cws]: https://chromewebstore.google.com/detail/emfmloecdlanifhnlagbceeegpgccngi
