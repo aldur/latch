@@ -15,12 +15,12 @@ YubiKey with a [supported PIV key and certificate](#key-selection).
 If Connector lists multiple readers, exactly one name must contain `YubiKey`.
 The server must already accept the matching SSH public key.
 
-1. [Build or verify the ZIP](#build-or-verify-the-zip). Extract it outside
-   Linux shares. In `chrome://extensions`, enable **Developer mode** and
-   select **Load unpacked**. Choose the folder with `manifest.json`.
+1. Install [Latch from the Chrome Web Store][cws], or
+   [load an unpacked ZIP](#build-or-verify-the-zip).
 2. Start Smart Card Connector, insert the card and open **Latch** in
-   the Chrome toolbar. Before granting access, match the ID in the
-   Connector prompt to the Latch extension ID in `chrome://extensions`.
+   the Chrome toolbar. Before you allow access, make sure the ID in
+   the Connector prompt matches `emfmloecdlanifhnlagbceeegpgccngi`
+   (or the unpacked Latch ID in `chrome://extensions`).
 3. Under **PIV keys**, check the fingerprints and select your keys.
    Latch starts with no keys selected.
 4. Select **Copy**. Paste the option into **SSH relay server options**
@@ -44,6 +44,10 @@ Latch runs [yubikey-agent v0.2.0][ya] in a Chrome service worker.
 
 For a new key, follow the [yubikey-agent setup instructions][ya].
 RSA signing requires SHA-2. SSH sees each selected key only once.
+
+Open **SSH public key** below a fingerprint. Select **Copy public key**
+to copy the OpenSSH line for `authorized_keys`. You can copy a key
+with its check box clear.
 
 Chrome remembers the slot and fingerprint. If you replace a key, select
 the new one. **Forget all keys** clears selections for all cards in this
@@ -95,14 +99,22 @@ gh attestation verify latch-v0.1.0-abcdef123456-42.zip -R OWNER/REPO \
   --signer-workflow OWNER/REPO/.github/workflows/extension.yml
 ```
 
+**Install unpacked.** Extract the ZIP outside Linux shares. In
+`chrome://extensions`, enable **Developer mode** and select
+**Load unpacked**. Choose the folder with `manifest.json`.
+
 **Update manually.** Build or verify the new ZIP. Replace the contents
 of the same folder and select **Reload** in `chrome://extensions`.
 
 ## Chrome Web Store
 
-The same CI command runs [store.sh](store.sh) to make `latch-store.zip`.
-In CI, download the artifact with the `-store` suffix. Extract the packet
-and follow `submission.md`. Upload only the enclosed `latch.zip` to the
+Latch is published on the [Chrome Web Store][cws] (ID
+`emfmloecdlanifhnlagbceeegpgccngi`).
+
+To prepare a store update, run the same CI command. It runs
+[store.sh](store.sh) to make `latch-store.zip`. In CI, download the
+artifact with the `-store` suffix. Extract the packet and follow
+`submission.md`. Upload only the enclosed `latch.zip` to the
 [Developer Dashboard](https://chrome.google.com/webstore/devconsole).
 
 The packet includes the listing, icon, screenshot, test instructions and
@@ -122,6 +134,7 @@ The agent is a command with an internal PIV package. We compile the
 filters slots, identifies the selected key and marks touch notifications.
 Upstream handles PIN policy, retries, touch reminders and card transactions.
 
+[cws]: https://chromewebstore.google.com/detail/emfmloecdlanifhnlagbceeegpgccngi
 [ya]: https://github.com/FiloSottile/yubikey-agent/tree/v0.2.0
 [gsc]: https://chromewebstore.google.com/detail/khpfeaanjngmcnplbdlpegiifgpfgdco
 [src]: https://chromium.googlesource.com/apps/libapps/+/bb9ffdec2c81/nassh/js/
