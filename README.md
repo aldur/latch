@@ -8,6 +8,8 @@ select only `95`. SSH sees only that public key. When you connect, the
 YubiKey signs the request. Latch verifies the signature and returns
 it to SSH. The private key stays on the YubiKey.
 
+![Latch demo][demo]
+
 ## Connect
 
 You need ChromeOS 140 or later, [Smart Card Connector][gsc] and one
@@ -134,6 +136,8 @@ The agent is a command with an internal PIV package. We compile the
 filters slots, identifies the selected key and marks touch notifications.
 Upstream handles PIN policy, retries, touch reminders and card transactions.
 
+[demo]:
+https://github.com/user-attachments/assets/5b347e4b-a287-4a2c-a20b-1edb0ab1f51a
 [cws]: https://chromewebstore.google.com/detail/emfmloecdlanifhnlagbceeegpgccngi
 [ya]: https://github.com/FiloSottile/yubikey-agent/tree/v0.2.0
 [gsc]: https://chromewebstore.google.com/detail/khpfeaanjngmcnplbdlpegiifgpfgdco
