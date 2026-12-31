@@ -33,6 +33,23 @@ test("the release ZIP starts without Smart Card Connector and keeps the PIN form
     assert.equal(await page.locator("body > input").inputValue(), "--ssh-agent=" + agent)
 })
 
+test("the popup shows and copies a public key without enabling it", async () => {
+    const { setup, selected, card } = await launch(false)
+    const page = await setup()
+    const row = page.getByRole("listitem").filter({ has: page.getByRole("checkbox", { name: "PIV 95" }) })
+    const expected = "ecdsa-sha2-nistp384 " + selected.blob.toString("base64") + " PIV 95"
+    await row.getByText("SSH public key").click()
+    assert.equal(await row.getByRole("textbox").inputValue(), expected)
+    await row.getByRole("button", { name: "Copy public key" }).click()
+    await row.getByRole("button", { name: "Copied" }).waitFor()
+    await page.evaluate(() => { document.body.appendChild(document.createElement("input")).focus() })
+    await page.keyboard.press("Control+v")
+    assert.equal(await page.locator("body > input").inputValue(), expected)
+    assert.equal(await row.getByRole("checkbox").isChecked(), false)
+    assert.deepEqual(await page.evaluate(() => chrome.storage.local.get()), {})
+    assert.equal(card.attempts, 0)
+})
+
 async function openRelay(client: Page, agent: string) {
     const relay = await client.evaluateHandle(app => {
         const port = chrome.runtime.connect(app)

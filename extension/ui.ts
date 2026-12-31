@@ -1,4 +1,4 @@
-import type { Label } from "./agent.js"
+import type { DiscoveredKey, Label } from "./agent.js"
 
 function element(selector: string) {
     const node = document.querySelector<HTMLElement>(selector)
@@ -6,9 +6,21 @@ function element(selector: string) {
     return node
 }
 
-interface Choice extends Label {
+interface Choice extends DiscoveredKey {
     id: string
     selected: boolean
+}
+
+function copyButton(button: HTMLElement, text: string, fallback: () => void) {
+    const title = button.textContent
+    let timer: ReturnType<typeof setTimeout> | undefined
+    button.onclick = () => {
+        void navigator.clipboard.writeText(text).then(() => {
+            clearTimeout(timer)
+            button.textContent = "Copied"
+            timer = setTimeout(() => { button.textContent = title }, 2000)
+        }).catch(fallback)
+    }
 }
 
 function showKey(key: Label | Choice) {
@@ -34,6 +46,26 @@ function showKey(key: Label | Choice) {
     const fingerprint = document.createElement("small")
     fingerprint.textContent = key.fingerprint
     item.append(fingerprint)
+    if ("selected" in key) {
+        const details = document.createElement("details")
+        const summary = document.createElement("summary")
+        summary.textContent = "SSH public key"
+        const field = document.createElement("textarea")
+        field.readOnly = true
+        field.spellcheck = false
+        field.rows = 4
+        field.value = key.publicKey
+        field.setAttribute("aria-label", "PIV " + key.slot + " public key")
+        const copy = document.createElement("button")
+        copy.textContent = "Copy public key"
+        copy.setAttribute("aria-live", "polite")
+        copyButton(copy, key.publicKey, () => {
+            field.select()
+            statusLine.textContent = "Press Ctrl+C to copy the selected public key."
+        })
+        details.append(summary, field, copy)
+        item.append(details)
+    }
     element("section:not([hidden]) ul").append(item)
 }
 
@@ -49,15 +81,9 @@ if (!location.hash) {
     element("#setup").hidden = false
     const option = "--ssh-agent=" + chrome.runtime.id
     element("code").textContent = option
-    const copy = element("#copy")
-    copy.onclick = () => {
-        void navigator.clipboard.writeText(option).then(() => {
-            copy.textContent = "Copied"
-            setTimeout(() => { copy.textContent = "Copy" }, 2000)
-        }).catch(() => {
-            element("#copy-help").textContent = "Select the option and press Ctrl+C to copy it."
-        })
-    }
+    copyButton(element("#copy"), option, () => {
+        element("#copy-help").textContent = "Select the option and press Ctrl+C to copy it."
+    })
     element("#setup ul").after(statusLine)
     statusLine.textContent = "Reading certificates…"
 }

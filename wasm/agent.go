@@ -108,7 +108,9 @@ func (b *request) handle(req, ids, done js.Value) {
 			}
 			out := []any{}
 			for _, k := range keys {
-				out = append(out, label(k, k.card.serial))
+				info := label(k, k.card.serial)
+				info["publicKey"] = strings.TrimSuffix(string(ssh.MarshalAuthorizedKey(k.public)), "\n") + " PIV " + k.slot.String()
+				out = append(out, info)
 			}
 			done.Invoke(out, "")
 		} else if err := b.Close(); err != nil {

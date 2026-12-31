@@ -7,6 +7,10 @@ export interface Label {
     serial: number
 }
 
+export interface DiscoveredKey extends Label {
+    publicKey: string
+}
+
 interface Client {
     prompt(label: Label, attempts: number, wrong: boolean, signal: AbortSignal): Promise<string>
     notify(label: Label, message: string, touch: boolean): void
@@ -20,7 +24,7 @@ type Command = Uint8Array | "discover" | "close"
 type CardCall = ["context" | "reader" | "connect" | "begin" | "end" | "transmit" | "disconnect" | "release",
     [number, string | number | Uint8Array]]
 type Call = CardCall | ["pin", [Label, number, boolean]] | ["notify", [Label, string, boolean]]
-type Response = Uint8Array | Label[] | true
+type Response = Uint8Array | DiscoveredKey[] | true
 declare class Go {
     importObject: WebAssembly.Imports
     run(instance: WebAssembly.Instance): Promise<void>
@@ -177,7 +181,7 @@ async function run(command: Command, signal: AbortSignal, client?: Client) {
 export async function discover(signal: AbortSignal) {
     if (scan) throw Error("The card is busy. Try again.")
     scan = run("discover", signal).finally(() => { scan = undefined })
-    const keys = await scan as Label[]
+    const keys = await scan as DiscoveredKey[]
     const saved = await chrome.storage.local.get()
     return keys.map(key => {
         const id = key.slot + "/" + key.fingerprint
